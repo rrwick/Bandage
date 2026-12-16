@@ -1,212 +1,180 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Run from any directory with the path to a built Bandage executable.
+set -eu
 
-# Change this variable to point to the Bandage executable.
-bandagepath="../../build-Bandage-Desktop_Qt_5_6_0_clang_64bit-Release/Bandage.app/Contents/MacOS/Bandage"
+if [[ $# != 1 || ! -f $1 || ! -x $1 ]]; then
+    echo "Usage: $0 /path/to/Bandage" >&2
+    exit 2
+fi
+bandage=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+fixtures=$(cd "$(dirname "$0")" && pwd)
+if command -v magick >/dev/null; then
+    identify_image=(magick identify)
+elif command -v identify >/dev/null; then
+    identify_image=(identify)
+else
+    echo "ImageMagick is required for the image checks" >&2
+    exit 2
+fi
 
-# This function tests the exit code, stdout and stderr of a command.
-function test_all {
-    command=$1
-    expected_exit_code=$2
-    expected_std_out=$3
-    expected_std_err=$4
+work=$(mktemp -d "${TMPDIR:-/tmp}/bandage-cli.XXXXXXXX")
+work=$(cd "$work" && pwd)
+trap 'cd / && rm -rf "$work"' EXIT
+cp "$fixtures/test.fastg" "$fixtures/test.csv" "$work/"
+cd "$work"
+passed=0
+failed=0
 
-    $command 1> tmp/std_out 2> tmp/std_err
-    exit_code=$?
-    std_out="$(echo $(cat tmp/std_out))"
-    std_err="$(echo $(cat tmp/std_err))"
-
-    if [ $exit_code == $expected_exit_code ]; then correct_exit_code=true; else correct_exit_code=false; fi
-    if [ "$std_out" == "$expected_std_out" ]; then correct_std_out=true; else correct_std_out=false; fi
-    if [ "$std_err" == "$expected_std_err" ]; then correct_std_err=true; else correct_std_err=false; fi
-
-    if $correct_exit_code && $correct_std_out && $correct_std_err;
-        then echo "PASS: $command";
+result() {
+    if [[ $1 == pass ]]; then
+        echo "PASS: $2"
+        passed=$((passed + 1))
     else
-        echo "FAIL: $command"
-        if ! $correct_exit_code; then echo "   expected exit code: $expected_exit_code"; echo "   actual exit code: $exit_code"; fi
-        if ! $correct_std_out; then echo "   expected std out: $expected_std_out"; echo "   actual std out: $std_out"; fi
-        if ! $correct_std_err; then echo "   expected std err: $expected_std_err"; echo "   actual std err: $std_err"; fi
-    fi
-
-    rm tmp/std_out
-    rm tmp/std_err
-}
-
-# This function only tests the exit code of a command.
-function test_exit_code {
-    command=$1
-    expected_exit_code=$2
-
-    $command 1> tmp/std_out 2> tmp/std_err
-    exit_code=$?
-
-    if [ $exit_code == $expected_exit_code ]; then correct_exit_code=true; else correct_exit_code=false; fi
-
-    if $correct_exit_code && $correct_std_out && $correct_std_err;
-        then echo "PASS: $command";
-    else
-        echo "FAIL: $command"
-        if ! $correct_exit_code; then echo "   expected exit code: $expected_exit_code"; echo "   actual exit code: $exit_code"; fi
-    fi
-
-    rm tmp/std_out
-    rm tmp/std_err
-}
-
-# This function tests only the width of an image.
-function test_image_height {
-    image=$1
-    height=$2
-
-    size=`convert $image -print "Size: %wx%h\n" /dev/null`
-
-    if [[ $size == *"x$height"* ]]
-        then echo "PASS: $size";
-    else
-        echo "FAIL:"
-        echo "   expected height: $height"
-        echo "   actual: $size"
+        echo "FAIL: $2" >&2
+        failed=$((failed + 1))
     fi
 }
 
-# This function tests only the width of an image.
-function test_image_width {
-    image=$1
-    width=$2
+# Error messages wrap to the terminal width, which varies between platforms.
+normalise() {
+    awk '{sub(/\r$/, ""); for (i=1; i<=NF; i++) {printf "%s%s", sep, $i; sep=" "}}' "$1"
+}
 
-    size=`convert $image -print "Size: %wx%h\n" /dev/null`
-
-    if [[ $size == *"$width""x"* ]]
-        then echo "PASS: $size";
+# With no expected output, check just the exit status (help and version).
+check() {
+    local expected=$1 out=$2 err=$3 code=0
+    shift 3
+    "$bandage" "$@" >stdout 2>stderr || code=$?
+    if [[ $code != "$expected" ]]; then
+        result fail "$* (expected exit $expected, got $code)"
+        cat stdout stderr >&2
+    elif [[ $out != '*' && "$(tr -d '\r' <stdout)" != "$out" ]]; then
+        result fail "$* (expected stdout '$out', got '$(cat stdout)')"
+    elif [[ $err != '*' && "$(normalise stderr)" != "$err" ]]; then
+        result fail "$* (expected stderr '$err', got '$(cat stderr)')"
     else
-        echo "FAIL:"
-        echo "   expected width: $width"
-        echo "   actual: $size"
+        result pass "$*"
     fi
 }
 
-# This function tests the height and width of an image.
-function test_image_width_and_height {
-    image=$1
-    width=$2
-    height=$3
-    
-    size=`convert $image -print "Size: %wx%h\n" /dev/null`
-    expected_size="Size: $width""x""$height"
+expect_error() {
+    local message=$1
+    shift
+    check 1 "" "Bandage error: $message" "$@"
+}
 
-    if [ "$size" == "$expected_size" ]
-        then echo "PASS: $size";
+# Each invocation writes to a new file. An empty dimension can vary by layout.
+image_size() {
+    local filename=$1 width=$2 height=$3 size
+    shift 3
+    check 0 "" "" image test.fastg "$filename" "$@"
+    if size=$("${identify_image[@]}" -format '%wx%h' "$filename") &&
+        [[ -n $size && ( -z $width || ${size%x*} == "$width" ) &&
+           ( -z $height || ${size#*x} == "$height" ) ]]; then
+        result pass "$filename $size"
     else
-        echo "FAIL:"
-        echo "   expected: $expected_size"
-        echo "   actual: $size"
+        result fail "$filename (expected ${width:-any}x${height:-any}, got '$size')"
     fi
 }
 
+image_size default.png "" 1000
+image_size default.jpg "" 1000
+check 0 "" "" image test.fastg test.svg
+if grep -q '<svg' test.svg; then
+    result pass "SVG output"
+else
+    result fail "SVG output missing or invalid"
+fi
+image_size tall.png "" 500 --height 500
+image_size short.png "" 50 --height 50
+image_size wide.png 500 "" --width 500
+image_size narrow.png 50 "" --width 50
+image_size portrait.png 400 500 --width 400 --height 500
+image_size landscape.png 500 400 --width 500 --height 400
 
-# The tmp directory is used to store files that hold stdout and stderr as well as anything else made by the commands.
-mkdir tmp
+# Check tab separators and column order as well as values. Reload a reduced graph.
+check 0 $'test.fastg\t44\t59\t77\t77\t214441\t211053\t0\t0%\t1\t214441\t0\t35628\t78\t128\t356\t2139\t52213\t42.1417\t218160' "" info test.fastg --tsv
+check 0 "" "" reduce test.fastg "reduced graph" --scope aroundnodes --nodes 1 --distance 0
+check 0 $'reduced graph.gfa\t1\t0\t0\t0\t6070\t6070\t2\t100%\t1\t6070\t6070\t6070\t6070\t6070\t6070\t6070\t6070\t43.3433\t6070' "" info "reduced graph.gfa" --tsv
 
-# Bandage image tests
-test_all "$bandagepath image test.fastg tmp/test.png" 0 "" ""
-test_image_height tmp/test.png 1000; rm tmp/test.png
-test_all "$bandagepath image test.fastg tmp/test.jpg" 0 "" "";
-test_image_height tmp/test.jpg 1000; rm tmp/test.jpg
-test_all "$bandagepath image test.fastg tmp/test.svg" 0 "" ""; rm tmp/test.svg
-test_all "$bandagepath image test.fastg tmp/test.png --height 500" 0 "" ""
-test_image_height tmp/test.png 500; rm tmp/test.png
-test_all "$bandagepath image test.fastg tmp/test.png --height 50" 0 "" ""
-test_image_height tmp/test.png 50; rm tmp/test.png
-test_all "$bandagepath image test.fastg tmp/test.png --width 500" 0 "" ""
-test_image_width tmp/test.png 500; rm tmp/test.png
-test_all "$bandagepath image test.fastg tmp/test.png --width 50" 0 "" ""
-test_image_width tmp/test.png 50; rm tmp/test.png
-test_all "$bandagepath image test.fastg tmp/test.png  --width 400 --height 500" 0 "" ""
-test_image_width_and_height tmp/test.png 400 500; rm tmp/test.png
-test_all "$bandagepath image test.fastg tmp/test.png  --width 500 --height 400" 0 "" ""
-test_image_width_and_height tmp/test.png 500 400; rm tmp/test.png
-test_all "$bandagepath image abc.fastg test.png" 1 "" "Bandage error: abc.fastg does not exist"
-test_all "$bandagepath image test.fastg test.abc" 1 "" "Bandage error: the output filename must end in .png, .jpg or .svg"
-test_all "$bandagepath image test.csv tmp/test.png" 1 "" "Bandage error: could not load test.csv"
-test_all "$bandagepath image test.fastg test.png --query abc.fasta" 1 "" "Bandage error: --query must be followed by a valid filename"
+expect_error "abc.fastg does not exist" image abc.fastg test.png
+expect_error "the output filename must end in .png, .jpg or .svg" image test.fastg test.abc
+expect_error "could not load test.csv" image test.csv invalid.png
+expect_error "--query must be followed by a valid filename" image test.fastg test.png --query abc.fasta
 
 # Bandage load tests
-test_all "$bandagepath load abc.fastg" 1 "" "Bandage error: abc.fastg does not exist"
-test_all "$bandagepath load test.fastg --query abc.fasta" 1 "" "Bandage error: --query must be followed by a valid filename"
+expect_error "abc.fastg does not exist" load abc.fastg
+expect_error "--query must be followed by a valid filename" load test.fastg --query abc.fasta
 
 # Bandage help tests
-test_exit_code "$bandagepath --help" 0
-test_exit_code "$bandagepath --helpall" 0
-test_exit_code "$bandagepath --version" 0
+check 0 "*" "*" --help
+check 0 "*" "*" --helpall
+check 0 "*" "*" --version
 
 # Bandage incorrect settings tests
-test_all "$bandagepath --abc" 1 "" "Bandage error: Invalid option: --abc"
-test_all "$bandagepath --scope" 1 "" "Bandage error: --scope must be followed by entire, aroundnodes, aroundblast or depthrange"
-test_all "$bandagepath --scope abc" 1 "" "Bandage error: --scope must be followed by entire, aroundnodes, aroundblast or depthrange"
-test_all "$bandagepath --nodes" 1 "" "Bandage error: --nodes must be followed by a list of node names"
-test_all "$bandagepath --distance" 1 "" "Bandage error: --distance must be followed by an integer"
-test_all "$bandagepath --distance abc" 1 "" "Bandage error: --distance must be followed by an integer"
-test_all "$bandagepath --mindepth" 1 "" "Bandage error: --mindepth must be followed by a number"
-test_all "$bandagepath --mindepth abc" 1 "" "Bandage error: --mindepth must be followed by a number"
-test_all "$bandagepath --maxdepth" 1 "" "Bandage error: --maxdepth must be followed by a number"
-test_all "$bandagepath --nodelen" 1 "" "Bandage error: --nodelen must be followed by a number"
-test_all "$bandagepath --minnodlen" 1 "" "Bandage error: --minnodlen must be followed by a number"
-test_all "$bandagepath --edgelen" 1 "" "Bandage error: --edgelen must be followed by a number"
-test_all "$bandagepath --edgewidth" 1 "" "Bandage error: --edgewidth must be followed by a number"
-test_all "$bandagepath --doubsep" 1 "" "Bandage error: --doubsep must be followed by a number"
-test_all "$bandagepath --nodseglen" 1 "" "Bandage error: --nodseglen must be followed by a number"
-test_all "$bandagepath --iter" 1 "" "Bandage error: --iter must be followed by an integer"
-test_all "$bandagepath --nodewidth" 1 "" "Bandage error: --nodewidth must be followed by a number"
-test_all "$bandagepath --depwidth" 1 "" "Bandage error: --depwidth must be followed by a number"
-test_all "$bandagepath --deppower" 1 "" "Bandage error: --deppower must be followed by a number"
-test_all "$bandagepath --fontsize" 1 "" "Bandage error: --fontsize must be followed by an integer"
-test_all "$bandagepath --edgecol" 1 "" "Bandage error: --edgecol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --edgecol abc" 1 "" "Bandage error: --edgecol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --outcol" 1 "" "Bandage error: --outcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --outline" 1 "" "Bandage error: --outline must be followed by a number"
-test_all "$bandagepath --selcol" 1 "" "Bandage error: --selcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --textcol" 1 "" "Bandage error: --textcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --toutcol" 1 "" "Bandage error: --toutcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --toutline" 1 "" "Bandage error: --toutline must be followed by a number"
-test_all "$bandagepath --colour" 1 "" "Bandage error: --colour must be followed by random, uniform, depth, blastsolid or blastrainbow"
-test_all "$bandagepath --colour abc" 1 "" "Bandage error: --colour must be followed by random, uniform, depth, blastsolid or blastrainbow"
-test_all "$bandagepath --ransatpos" 1 "" "Bandage error: --ransatpos must be followed by an integer"
-test_all "$bandagepath --ransatneg" 1 "" "Bandage error: --ransatneg must be followed by an integer"
-test_all "$bandagepath --ranligpos" 1 "" "Bandage error: --ranligpos must be followed by an integer"
-test_all "$bandagepath --ranligneg" 1 "" "Bandage error: --ranligneg must be followed by an integer"
-test_all "$bandagepath --ranopapos" 1 "" "Bandage error: --ranopapos must be followed by an integer"
-test_all "$bandagepath --ranopaneg" 1 "" "Bandage error: --ranopaneg must be followed by an integer"
-test_all "$bandagepath --unicolpos" 1 "" "Bandage error: --unicolpos must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --unicolneg" 1 "" "Bandage error: --unicolneg must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --unicolspe" 1 "" "Bandage error: --unicolspe must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --depcollow" 1 "" "Bandage error: --depcollow must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --depcolhi" 1 "" "Bandage error: --depcolhi must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)"
-test_all "$bandagepath --depvallow" 1 "" "Bandage error: --depvallow must be followed by a number"
-test_all "$bandagepath --depvalhi" 1 "" "Bandage error: --depvalhi must be followed by a number"
-test_all "$bandagepath --query" 1 "" "Bandage error: A graph must be given (e.g. via Bandage load) to use the --query option"
-test_all "$bandagepath --blastp" 1 "" "Bandage error: --blastp must be followed by blastn/tblastn parameters"
-test_all "$bandagepath --alfilter" 1 "" "Bandage error: --alfilter must be followed by an integer"
-test_all "$bandagepath --qcfilter" 1 "" "Bandage error: --qcfilter must be followed by a number"
-test_all "$bandagepath --ifilter" 1 "" "Bandage error: --ifilter must be followed by a number"
-test_all "$bandagepath --evfilter" 1 "" "Bandage error: --evfilter must be followed by a number in scientific notation"
-test_all "$bandagepath --evfilter abc" 1 "" "Bandage error: --evfilter must be followed by a number in scientific notation"
-test_all "$bandagepath --evfilter 1" 1 "" "Bandage error: --evfilter must be followed by a number in scientific notation"
-test_all "$bandagepath --evfilter 1.0" 1 "" "Bandage error: --evfilter must be followed by a number in scientific notation"
-test_all "$bandagepath --evfilter e1" 1 "" "Bandage error: --evfilter must be followed by a number in scientific notation"
-test_all "$bandagepath --bsfilter" 1 "" "Bandage error: --bsfilter must be followed by a number"
-test_all "$bandagepath --pathnodes" 1 "" "Bandage error: --pathnodes must be followed by an integer"
-test_all "$bandagepath --minpatcov" 1 "" "Bandage error: --minpatcov must be followed by a number"
-test_all "$bandagepath --minhitcov" 1 "" "Bandage error: --minhitcov must be followed by a number"
-test_all "$bandagepath --minmeanid" 1 "" "Bandage error: --minmeanid must be followed by a number"
-test_all "$bandagepath --minpatlen" 1 "" "Bandage error: --minpatlen must be followed by a number"
-test_all "$bandagepath --maxpatlen" 1 "" "Bandage error: --maxpatlen must be followed by a number"
-test_all "$bandagepath --minlendis" 1 "" "Bandage error: --minlendis must be followed by an integer"
-test_all "$bandagepath --maxlendis" 1 "" "Bandage error: --maxlendis must be followed by an integer"
-test_all "$bandagepath --maxevprod" 1 "" "Bandage error: --maxevprod must be followed by a number in scientific notation"
+expect_error "Invalid option: --abc" --abc
+expect_error "--scope must be followed by entire, aroundnodes, aroundblast or depthrange" --scope
+expect_error "--scope must be followed by entire, aroundnodes, aroundblast or depthrange" --scope abc
+expect_error "--nodes must be followed by a list of node names" --nodes
+expect_error "--distance must be followed by an integer" --distance
+expect_error "--distance must be followed by an integer" --distance abc
+expect_error "--mindepth must be followed by a number" --mindepth
+expect_error "--mindepth must be followed by a number" --mindepth abc
+expect_error "--maxdepth must be followed by a number" --maxdepth
+expect_error "--nodelen must be followed by a number" --nodelen
+expect_error "--minnodlen must be followed by a number" --minnodlen
+expect_error "--edgelen must be followed by a number" --edgelen
+expect_error "--edgewidth must be followed by a number" --edgewidth
+expect_error "--doubsep must be followed by a number" --doubsep
+expect_error "--nodseglen must be followed by a number" --nodseglen
+expect_error "--iter must be followed by an integer" --iter
+expect_error "--nodewidth must be followed by a number" --nodewidth
+expect_error "--depwidth must be followed by a number" --depwidth
+expect_error "--deppower must be followed by a number" --deppower
+expect_error "--fontsize must be followed by an integer" --fontsize
+expect_error "--edgecol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --edgecol
+expect_error "--edgecol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --edgecol abc
+expect_error "--outcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --outcol
+expect_error "--outline must be followed by a number" --outline
+expect_error "--selcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --selcol
+expect_error "--textcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --textcol
+expect_error "--toutcol must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --toutcol
+expect_error "--toutline must be followed by a number" --toutline
+expect_error "--colour must be followed by random, uniform, depth, blastsolid, blastrainbow or custom" --colour
+expect_error "--colour must be followed by random, uniform, depth, blastsolid, blastrainbow or custom" --colour abc
+expect_error "--ransatpos must be followed by an integer" --ransatpos
+expect_error "--ransatneg must be followed by an integer" --ransatneg
+expect_error "--ranligpos must be followed by an integer" --ranligpos
+expect_error "--ranligneg must be followed by an integer" --ranligneg
+expect_error "--ranopapos must be followed by an integer" --ranopapos
+expect_error "--ranopaneg must be followed by an integer" --ranopaneg
+expect_error "--unicolpos must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --unicolpos
+expect_error "--unicolneg must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --unicolneg
+expect_error "--unicolspe must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --unicolspe
+expect_error "--depcollow must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --depcollow
+expect_error "--depcolhi must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)" --depcolhi
+expect_error "--depvallow must be followed by a number" --depvallow
+expect_error "--depvalhi must be followed by a number" --depvalhi
+expect_error "A graph must be given (e.g. via Bandage load) to use the --query option" --query
+expect_error "--blastp must be followed by blastn/tblastn parameters" --blastp
+expect_error "--alfilter must be followed by an integer" --alfilter
+expect_error "--qcfilter must be followed by a number" --qcfilter
+expect_error "--ifilter must be followed by a number" --ifilter
+expect_error "--evfilter must be followed by a number in scientific notation" --evfilter
+expect_error "--evfilter must be followed by a number in scientific notation" --evfilter abc
+expect_error "--evfilter must be followed by a number in scientific notation" --evfilter 1
+expect_error "--evfilter must be followed by a number in scientific notation" --evfilter 1.0
+expect_error "--evfilter must be followed by a number in scientific notation" --evfilter e1
+expect_error "--bsfilter must be followed by a number" --bsfilter
+expect_error "--pathnodes must be followed by an integer" --pathnodes
+expect_error "--minpatcov must be followed by a number" --minpatcov
+expect_error "--minhitcov must be followed by a number" --minhitcov
+expect_error "--minmeanid must be followed by a number" --minmeanid
+expect_error "--minpatlen must be followed by a number" --minpatlen
+expect_error "--maxpatlen must be followed by a number" --maxpatlen
+expect_error "--minlendis must be followed by an integer" --minlendis
+expect_error "--maxlendis must be followed by an integer" --maxlendis
+expect_error "--maxevprod must be followed by a number in scientific notation" --maxevprod
 
-
-
-
-
-
-rmdir tmp
+echo "$passed passed, $failed failed"
+[[ $failed == 0 ]]

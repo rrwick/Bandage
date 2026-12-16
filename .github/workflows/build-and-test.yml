@@ -1,0 +1,114 @@
+name: Build and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Qt ${{ matrix.qt }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-26
+            qt: '6.12.1'
+            arch: clang_64
+          - os: ubuntu-24.04
+            qt: '6.12.1'
+            arch: linux_gcc_64
+          - os: ubuntu-24.04
+            qt: system
+          - os: windows-2022
+            qt: '6.12.1'
+            arch: win64_msvc2022_64
+
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y imagemagick ncbi-blast+ libgl1-mesa-dev
+          mkdir -m 700 "$RUNNER_TEMP/runtime"
+          echo "XDG_RUNTIME_DIR=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+
+      - name: Install Ubuntu's Qt
+        if: matrix.qt == 'system'
+        run: sudo apt-get install -y qt6-base-dev qt6-svg-dev qt6-qpa-plugins
+
+      - name: Install macOS test dependencies
+        if: runner.os == 'macOS'
+        run: brew install blast imagemagick
+
+      - name: Install Windows BLAST+
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = "ncbi-blast-2.16.0+-x64-win64.tar.gz"
+          $url = "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.16.0/$archive"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/$archive"
+          tar -xzf "$env:RUNNER_TEMP/$archive" -C $env:RUNNER_TEMP
+          "$env:RUNNER_TEMP\ncbi-blast-2.16.0+\bin" >> $env:GITHUB_PATH
+
+      - uses: jurplel/install-qt-action@v4
+        if: matrix.qt != 'system'
+        with:
+          version: ${{ matrix.qt }}
+          arch: ${{ matrix.arch }}
+
+      - name: Build on macOS and Linux
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          qmake=qmake
+          if [[ "${{ matrix.qt }}" == system ]]; then qmake=qmake6; fi
+          "$qmake" -v
+          c++ --version
+          for target in Bandage BandageTests; do
+            mkdir -p "build/$target"
+            (cd "build/$target" && "$qmake" "../../$target.pro" CONFIG+=release && make -j3)
+          done
+
+      - name: Build on Windows
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          qmake -v || exit /b 1
+          for %%T in (Bandage BandageTests) do (
+            mkdir build\%%T
+            pushd build\%%T
+            qmake ..\..\%%T.pro CONFIG+=release || exit /b 1
+            nmake /NOLOGO release || exit /b 1
+            popd
+          )
+
+      - name: Run Qt tests and command-line checks
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          blastn -version
+          case "$RUNNER_OS" in
+            macOS)   app=build/Bandage/Bandage.app/Contents/MacOS/Bandage
+                     suite=build/BandageTests/BandageTests.app/Contents/MacOS/BandageTests ;;
+            Windows) app=build/Bandage/release/Bandage.exe
+                     suite=build/BandageTests/release/BandageTests.exe ;;
+            Linux)   app=build/Bandage/Bandage
+                     suite=build/BandageTests/BandageTests ;;
+          esac
+          # Run both suites even when one fails.
+          failed=0
+          "$suite" || failed=1
+          bash tests/bandage_command_line_tests.sh "$app" || failed=1
+          exit "$failed"
