@@ -21,6 +21,7 @@
 
 #include <QDialog>
 #include <QMap>
+#include <QPointer>
 #include <QThread>
 #include <QProcess>
 #include "../program/globals.h"
@@ -47,8 +48,8 @@ private:
     QString m_makeblastdbCommand;
     QString m_blastnCommand;
     QString m_tblastnCommand;
-    QThread * m_buildBlastDatabaseThread;
-    QThread * m_blastSearchThread;
+    QPointer<QThread> m_buildBlastDatabaseThread;
+    QPointer<QThread> m_blastSearchThread;
     QueryPathsDialog * m_queryPathsDialog;
 
     void setUiStep(BlastUiState blastUiState);

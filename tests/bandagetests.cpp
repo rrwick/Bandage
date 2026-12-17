@@ -60,6 +60,7 @@ private slots:
     void blastSearch();
     void blastTableColours();
     void blastFailedSearch();
+    void blastDialogClosedDuringSearch();
     void progressDialogParent();
     void progressDialogEscape();
     void blastQueryBoxAfterGraphEdit();
@@ -626,6 +627,7 @@ void BandageTests::blastFailedSearch()
     run->click();
     QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
     QVERIFY2(errorMessage.startsWith("There was a problem running the BLAST search"), qPrintable(errorMessage));
+    QVERIFY(g_blastSearch->m_blast == 0);
 
     QCOMPARE(g_blastSearch->m_allHits.size(), 0);
     QCOMPARE(hits->rowCount(), 0);
@@ -643,6 +645,34 @@ void BandageTests::blastFailedSearch()
     QCOMPARE(hits->rowCount(), hitCount);
     QCOMPARE(blastQueries.getQueryPathCount(), pathCount);
     QCOMPARE(shownResults(), resultsBefore);
+}
+
+//Quitting Bandage destroys the BLAST dialog, even if a search is running. This
+//should stop the search instead of leaving it running without Bandage.
+void BandageTests::blastDialogClosedDuringSearch()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+
+    QScopedPointer<BlastSearchDialog> dialog(new BlastSearchDialog());
+    auto * parameters = dialog->findChild<QLineEdit *>("parametersLineEdit");
+    auto * run = dialog->findChild<QPushButton *>("runBlastSearchButton");
+    QVERIFY(parameters && run);
+
+    //These parameters make the search take much longer than this test.
+    parameters->setText("-word_size 4 -evalue 1000000 -dust no");
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(g_blastSearch->m_blast != 0 && g_blastSearch->m_blast->state() == QProcess::Running, 10000);
+
+    QElapsedTimer timer;
+    timer.start();
+    dialog.reset();
+    QVERIFY(g_blastSearch->m_blast == 0);
+    QVERIFY(timer.elapsed() < 5000);
+    QVERIFY(g_blastSearch->m_allHits.isEmpty());
 }
 
 //Progress dialogs opened from a tool window, such as the BLAST search dialog,

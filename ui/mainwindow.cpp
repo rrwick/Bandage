@@ -224,6 +224,14 @@ MainWindow::~MainWindow()
 
 void MainWindow::cleanUp()
 {
+    //This comes first because it stops any BLAST work still using the queries
+    //and graph.
+    if (m_blastSearchDialog != 0)
+    {
+        delete m_blastSearchDialog;
+        m_blastSearchDialog = 0;
+    }
+
     ui->blastQueryComboBox->clear();
     ui->blastQueryComboBox->addItem("none");
 
@@ -234,12 +242,6 @@ void MainWindow::cleanUp()
     g_memory->userSpecifiedPath = Path();
     g_memory->userSpecifiedPathString = "";
     g_memory->userSpecifiedPathCircular = false;
-
-    if (m_blastSearchDialog != 0)
-    {
-        delete m_blastSearchDialog;
-        m_blastSearchDialog = 0;
-    }
 
     ui->csvComboBox->clear();
     ui->csvComboBox->setEnabled(false);

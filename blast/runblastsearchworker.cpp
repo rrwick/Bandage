@@ -86,8 +86,15 @@ QString RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType, bool 
     g_blastSearch->m_blast->start(blastCommand, blastCommandArguments);
 
     bool finished = g_blastSearch->m_blast->waitForFinished(-1);
+    bool failed = (g_blastSearch->m_blast->exitCode() != 0 || !finished);
+    QString blastOutput = g_blastSearch->m_blast->readAllStandardOutput();
+    QString stdErr = g_blastSearch->m_blast->readAllStandardError();
 
-    if (g_blastSearch->m_blast->exitCode() != 0 || !finished)
+    //Clean up the process whether or not it succeeded.
+    g_blastSearch->m_blast->deleteLater();
+    g_blastSearch->m_blast = 0;
+
+    if (failed)
     {
         if (g_blastSearch->m_cancelRunBlastSearch)
         {
@@ -97,7 +104,6 @@ QString RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType, bool 
         else
         {
             m_error = "There was a problem running the BLAST search";
-            QString stdErr = g_blastSearch->m_blast->readAllStandardError();
             if (stdErr.length() > 0)
                 m_error += ":\n\n" + stdErr;
             else
@@ -107,10 +113,6 @@ QString RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType, bool 
         *success = false;
         return "";
     }
-
-    QString blastOutput = g_blastSearch->m_blast->readAllStandardOutput();
-    g_blastSearch->m_blast->deleteLater();
-    g_blastSearch->m_blast = 0;
 
     *success = true;
     return blastOutput;
