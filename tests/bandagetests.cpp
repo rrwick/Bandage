@@ -19,6 +19,7 @@
 #include <QtTest/QtTest>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -36,6 +37,7 @@
 #include "../ui/mainwindow.h"
 #include "../ui/mygraphicsview.h"
 #include "../ui/myprogressdialog.h"
+#include "../ui/querypathsdialog.h"
 #include "../ui/tablewidgetitemname.h"
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
@@ -73,6 +75,9 @@ private slots:
     void blastQueryBoxAfterRename();
     void blastRenameSortedQueries();
     void blastRenameWithSpaces();
+    void blastFailedAutoSearch();
+    void blastPathsDialogAfterClearing();
+    void blastPathsDialogAfterRename();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -703,6 +708,7 @@ void BandageTests::blastCancelledBeforeStart()
     g_blastSearch->m_cancelBuildBlastDatabase = true;
     cancelledBuild.buildBlastDatabase();
     QCOMPARE(cancelledBuild.m_error, QString("Build cancelled."));
+    QVERIFY(!QFile::exists(g_blastSearch->tempFilePath("all_nodes.fasta")));
 
     RunBlastSearchWorker cancelledSearch(blastn, tblastn, "");
     g_blastSearch->m_cancelRunBlastSearch = true;
@@ -1059,6 +1065,111 @@ void BandageTests::blastRenameWithSpaces()
     QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<MyProgressDialog *>() == 0, 30000);
     QCOMPARE(query->getName(), QString("two_words"));
     QCOMPARE(query->hitCount(), hitCount);
+}
+
+//If the database can't be built for an automatic search (using --query), there
+//should be one error, and the BLAST dialog should then start at step 1.
+void BandageTests::blastFailedAutoSearch()
+{
+    createGlobals();
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\t*\tLN:i:1000\nS\t2\t*\tLN:i:1000\nL\t1\t+\t2\t+\t0M\n");
+    graph.close();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+
+    QStringList messages;
+    QTimer dismissMessages;
+    connect(&dismissMessages, &QTimer::timeout, this, [&messages]()
+    {
+        if (auto * box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        {
+            messages << box->text();
+            box->accept();
+        }
+    });
+    dismissMessages.start(10);
+
+    {
+        BlastSearchDialog autoSearch(0, testDirectory + "test_query_paths.fasta");
+    }
+    QCOMPARE(messages, QStringList("Cannot build the BLAST database as this graph contains no sequences"));
+
+    BlastSearchDialog dialog;
+    auto * build = dialog.findChild<QPushButton *>("buildBlastDatabaseButton");
+    auto * load = dialog.findChild<QPushButton *>("loadQueriesFromFastaButton");
+    auto * run = dialog.findChild<QPushButton *>("runBlastSearchButton");
+    QVERIFY(build && load && run);
+    QVERIFY(build->isEnabled());
+    QVERIFY(!load->isEnabled());
+    QVERIFY(!run->isEnabled());
+}
+
+//Clearing a query should close the dialog showing its paths, but not one showing
+//the paths of another query.
+void BandageTests::blastPathsDialogAfterClearing()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+
+    BlastSearchDialog dialog;
+    dialog.show();
+    auto * queries = dialog.findChild<QTableWidget *>("blastQueriesTableWidget");
+    auto * clear = dialog.findChild<QPushButton *>("clearSelectedQueriesButton");
+    QVERIFY(queries && clear);
+
+    auto * paths = qobject_cast<QPushButton *>(queries->cellWidget(0, 7));
+    QVERIFY(paths);
+    paths->click();
+    QVERIFY(dialog.findChild<QueryPathsDialog *>());
+
+    queries->selectRow(1);
+    QVERIFY(clear->isEnabled());
+    clear->click();
+    QCOMPARE(queries->rowCount(), 6);
+    QVERIFY(!clear->isEnabled());
+    QVERIFY(dialog.findChild<QueryPathsDialog *>());
+    QVERIFY(g_memory->queryPathDialogIsVisible);
+
+    queries->selectRow(0);
+    clear->click();
+    QCOMPARE(queries->rowCount(), 5);
+    QVERIFY(!dialog.findChild<QueryPathsDialog *>());
+    QVERIFY(!g_memory->queryPathDialogIsVisible);
+}
+
+//An open paths dialog should show its query's new name after a rename, and not
+//change when a different query is renamed.
+void BandageTests::blastPathsDialogAfterRename()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+
+    BlastSearchDialog dialog;
+    auto * queries = dialog.findChild<QTableWidget *>("blastQueriesTableWidget");
+    QVERIFY(queries);
+    auto * paths = qobject_cast<QPushButton *>(queries->cellWidget(0, 7));
+    QVERIFY(paths);
+    paths->click();
+    auto * pathsDialog = dialog.findChild<QueryPathsDialog *>();
+    QVERIFY(pathsDialog);
+    auto * label = pathsDialog->findChild<QLabel *>("queryLabel");
+    QVERIFY(label);
+
+    const QString before = label->text();
+    QVERIFY(before.startsWith("Query name: query1 "));
+    queries->item(1, 2)->setText("other");
+    QCOMPARE(label->text(), before);
+
+    queries->item(0, 2)->setText("new name");
+    QCOMPARE(label->text(), QString(before).replace("query1", "new_name"));
 }
 
 void BandageTests::blastSearchFilters()

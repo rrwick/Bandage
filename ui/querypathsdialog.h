@@ -35,8 +35,13 @@ public:
     explicit QueryPathsDialog(QWidget *parent, BlastQuery * query);
     ~QueryPathsDialog();
 
+    //The query might have been deleted since this dialog was made.
+    BlastQuery * getQuery() const {return m_query;}
+    void setQueryLabel();
+
 private:
     Ui::QueryPathsDialog *ui;
+    BlastQuery * m_query;
 
 private slots:
     void hidden();

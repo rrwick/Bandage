@@ -30,7 +30,8 @@
 
 QueryPathsDialog::QueryPathsDialog(QWidget * parent, BlastQuery * query) :
     QDialog(parent),
-    ui(new Ui::QueryPathsDialog)
+    ui(new Ui::QueryPathsDialog),
+    m_query(query)
 {
     ui->setupUi(this);
     setWindowFlags(windowFlags() | Qt::Tool);
@@ -46,14 +47,7 @@ QueryPathsDialog::QueryPathsDialog(QWidget * parent, BlastQuery * query) :
                                                "Total\nhit gap\nopens" << "Relative\nlength" << "Length\ndiscre-\npancy" <<
                                                "E-value\nproduct" << "Copy sequence\nto clipboard");
 
-    QString queryDescription = "Query name: " + query->getName();
-    queryDescription += "      type: " + query->getTypeString();
-    queryDescription += "      length: " + formatIntForDisplay(query->getLength());
-    if (query->getSequenceType() == PROTEIN)
-        queryDescription += " (" + formatIntForDisplay(3 * query->getLength()) + " bp)";
-    else
-        queryDescription += " bp";
-    ui->queryLabel->setText(queryDescription);
+    setQueryLabel();
 
     ui->tableWidget->clearContents();
     ui->tableWidget->setSortingEnabled(false);
@@ -187,6 +181,20 @@ QueryPathsDialog::~QueryPathsDialog()
 {
     delete ui;
     g_memory->queryPathDialogIsVisible = false;
+}
+
+
+//This is also called when the query is renamed.
+void QueryPathsDialog::setQueryLabel()
+{
+    QString queryDescription = "Query name: " + m_query->getName();
+    queryDescription += "      type: " + m_query->getTypeString();
+    queryDescription += "      length: " + formatIntForDisplay(m_query->getLength());
+    if (m_query->getSequenceType() == PROTEIN)
+        queryDescription += " (" + formatIntForDisplay(3 * m_query->getLength()) + " bp)";
+    else
+        queryDescription += " bp";
+    ui->queryLabel->setText(queryDescription);
 }
 
 

@@ -76,9 +76,14 @@ BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
     if (autoQuery != "")
     {
         buildBlastDatabase(false);
-        clearAllQueries();
-        loadBlastQueriesFromFastaFile(autoQuery);
-        runBlastSearches(false);
+
+        //Only continue if the database was built.
+        if (QFile::exists(g_blastSearch->tempFilePath("all_nodes.fasta")))
+        {
+            clearAllQueries();
+            loadBlastQueriesFromFastaFile(autoQuery);
+            runBlastSearches(false);
+        }
         QMetaObject::invokeMethod(this, "close", Qt::QueuedConnection);
         return;
     }
@@ -553,7 +558,12 @@ void BlastSearchDialog::clearSelectedQueries()
 
     g_blastSearch->clearSomeQueries(queriesToRemove);
 
+    //Don't keep showing the paths of a query that was removed.
+    if (m_queryPathsDialog != 0 && !g_blastSearch->m_blastQueries.isQueryPresent(m_queryPathsDialog->getQuery()))
+        deleteQueryPathsDialog();
+
     fillQueriesTable();
+    queryTableSelectionChanged();
     fillHitsTable();
     emit blastChanged();
 }
@@ -675,6 +685,10 @@ void BlastSearchDialog::queryCellChanged(int row, int column)
 
             //Resize the query table columns, as the name new might take up more or less space.
             ui->blastQueriesTableWidget->resizeColumns();
+
+            //If this query's paths are being shown, update the name there too.
+            if (m_queryPathsDialog != 0 && m_queryPathsDialog->getQuery() == query)
+                m_queryPathsDialog->setQueryLabel();
 
             //Rebuild the hits table, if necessary, to show the new name.
             if (query->hasHits())

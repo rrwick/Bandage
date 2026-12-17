@@ -35,6 +35,8 @@ BuildBlastDatabaseWorker::BuildBlastDatabaseWorker(QString makeblastdbCommand) :
     g_blastSearch->m_cancelBuildBlastDatabase = false;
 }
 
+//If the build fails or is cancelled, all_nodes.fasta is removed because the BLAST
+//dialog uses that file to tell whether there is a database.
 void BuildBlastDatabaseWorker::buildBlastDatabase()
 {
     QFile file(g_blastSearch->tempFilePath("all_nodes.fasta"));
@@ -46,6 +48,8 @@ void BuildBlastDatabaseWorker::buildBlastDatabase()
     {
         if (g_blastSearch->m_cancelBuildBlastDatabase)
         {
+            file.close();
+            file.remove();
             m_error = "Build cancelled.";
             emit finishedBuild(m_error);
             return;
@@ -72,6 +76,7 @@ void BuildBlastDatabaseWorker::buildBlastDatabase()
     }
     if (!atLeastOneSequence)
     {
+        file.remove();
         m_error = "Cannot build the BLAST database as this graph contains no sequences";
         emit finishedBuild(m_error);
         return;
@@ -95,6 +100,9 @@ void BuildBlastDatabaseWorker::buildBlastDatabase()
     }
     else
         m_error = "";
+
+    if (m_error != "")
+        file.remove();
 
     emit finishedBuild(m_error);
 }
