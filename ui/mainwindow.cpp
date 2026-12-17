@@ -1544,21 +1544,10 @@ void MainWindow::openBlastSearchDialog()
 //BlastSearchDialog that should be reflected here in MainWindow.
 void MainWindow::blastChanged()
 {
-    QString blastQueryText = ui->blastQueryComboBox->currentText();
-    BlastQuery * queryBefore = g_blastSearch->m_blastQueries.getQueryFromName(blastQueryText);
-
-    //If we didn't find a currently selected query but it isn't "none" or "all",
-    //then maybe the user changed the name of the currently selected query, and
-    //that's why we didn't find it.  In that case, try to find it using the
-    //index.
-    if (queryBefore == 0 && blastQueryText != "none" && blastQueryText != "all")
-    {
-        int blastQueryIndex = ui->blastQueryComboBox->currentIndex();
-        if (ui->blastQueryComboBox->count() > 1)
-            --blastQueryIndex;
-        if (blastQueryIndex >= 0 && blastQueryIndex < g_blastSearch->m_blastQueries.getQueryCount())
-            queryBefore = g_blastSearch->m_blastQueries.m_queries[blastQueryIndex];
-    }
+    //Get the currently selected query by its pointer, as the user might have
+    //changed its name.  This is null for "none" and "all".  The query might have
+    //been deleted, so don't use the pointer before checking that it's present.
+    BlastQuery * queryBefore = static_cast<BlastQuery *>(ui->blastQueryComboBox->currentData().value<void *>());
 
     //Rebuild the query combo box, in case the user changed the queries or
     //their names.
@@ -1597,19 +1586,22 @@ void MainWindow::blastChanged()
 void MainWindow::setupBlastQueryComboBox()
 {
     ui->blastQueryComboBox->clear();
-    QStringList comboBoxItems;
+    std::vector<BlastQuery *> queriesWithHits;
     for (size_t i = 0; i < g_blastSearch->m_blastQueries.m_queries.size(); ++i)
     {
         if (g_blastSearch->m_blastQueries.m_queries[i]->hasHits())
-            comboBoxItems.push_back(g_blastSearch->m_blastQueries.m_queries[i]->getName());
+            queriesWithHits.push_back(g_blastSearch->m_blastQueries.m_queries[i]);
     }
 
-    if (comboBoxItems.size() > 1)
-        comboBoxItems.push_front("all");
+    if (queriesWithHits.size() > 1)
+        ui->blastQueryComboBox->addItem("all");
 
-    if (comboBoxItems.size() > 0)
+    if (queriesWithHits.size() > 0)
     {
-        ui->blastQueryComboBox->addItems(comboBoxItems);
+        //Each item also holds a pointer to its query, for use in blastChanged.
+        for (size_t i = 0; i < queriesWithHits.size(); ++i)
+            ui->blastQueryComboBox->addItem(queriesWithHits[i]->getName(),
+                                            QVariant::fromValue(static_cast<void *>(queriesWithHits[i])));
         ui->blastQueryComboBox->setEnabled(true);
     }
     else

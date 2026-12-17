@@ -653,8 +653,11 @@ void BlastSearchDialog::queryCellChanged(int row, int column)
     //If a query name was changed, then we adjust that query name elsewhere.
     if (column == 2)
     {
-        QString newName = ui->blastQueriesTableWidget->item(row, column)->text();
-        BlastQuery * query = g_blastSearch->m_blastQueries.m_queries[row];
+        //The table might be sorted, so get the query from the name's cell, not
+        //from the row number.
+        TableWidgetItemName * nameItem = dynamic_cast<TableWidgetItemName *>(ui->blastQueriesTableWidget->item(row, column));
+        QString newName = nameItem->text();
+        BlastQuery * query = nameItem->getQuery();
 
         if (newName != query->getName())
         {
@@ -663,7 +666,7 @@ void BlastSearchDialog::queryCellChanged(int row, int column)
             //It's possible that the user gave the query a non-unique name, in which
             //case we now have to adjust it.
             if (uniqueName != newName)
-                ui->blastQueriesTableWidget->item(row, column)->setText(uniqueName);
+                nameItem->setText(uniqueName);
 
             //Resize the query table columns, as the name new might take up more or less space.
             ui->blastQueriesTableWidget->resizeColumns();

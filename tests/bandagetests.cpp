@@ -36,6 +36,7 @@
 #include "../ui/mainwindow.h"
 #include "../ui/mygraphicsview.h"
 #include "../ui/myprogressdialog.h"
+#include "../ui/tablewidgetitemname.h"
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
 #include "../graph/debruijnedge.h"
@@ -69,6 +70,8 @@ private slots:
     void progressDialogParent();
     void progressDialogEscape();
     void blastQueryBoxAfterGraphEdit();
+    void blastQueryBoxAfterRename();
+    void blastRenameSortedQueries();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -901,6 +904,121 @@ void BandageTests::blastQueryBoxAfterGraphEdit()
         QCOMPARE(queryBox->count(), 1);
         QCOMPARE(queryBox->currentText(), QString("none"));
         QVERIFY(!queryBox->isEnabled());
+    }
+}
+
+//The query chosen in the main window's query box should stay chosen if it is
+//renamed, including when an earlier query has no hits and so isn't in the box.
+void BandageTests::blastQueryBoxAfterRename()
+{
+    createGlobals();
+
+    QFile queryFile(testDirectory + "test_query_paths.fasta");
+    QVERIFY(queryFile.open(QIODevice::ReadOnly));
+    QTemporaryFile queriesWithMiss;
+    QVERIFY(queriesWithMiss.open());
+    queriesWithMiss.write(">no_hits\n" + QByteArray(100, 'A') + "\n" + queryFile.readAll());
+    queriesWithMiss.close();
+    g_settings->blastQueryFilename = queriesWithMiss.fileName();
+
+    MainWindow window;
+    //The window takes ownership of the graphics view, but createGlobals deletes it.
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    auto * queryBox = window.findChild<QComboBox *>("blastQueryComboBox");
+    QVERIFY(queryBox);
+
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "test_query_paths.gfa")));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+    QVERIFY(QMetaObject::invokeMethod(&window, "blastChanged"));
+
+    BlastQueries & blastQueries = g_blastSearch->m_blastQueries;
+    QVERIFY(!blastQueries.m_queries[0]->hasHits());
+    QCOMPARE(queryBox->count(), blastQueries.getQueryCount()); //All but the first query, plus "all".
+
+    BlastQuery * query = blastQueries.getQueryFromName("query2");
+    QVERIFY(query);
+    queryBox->setCurrentText("query2");
+    blastQueries.renameQuery(query, "renamed");
+    QVERIFY(QMetaObject::invokeMethod(&window, "blastChanged"));
+    QCOMPARE(queryBox->currentText(), QString("renamed"));
+
+    //Removing the chosen query should go back to showing all queries, not move
+    //to a different one.
+    g_blastSearch->clearSomeQueries({query});
+    QVERIFY(QMetaObject::invokeMethod(&window, "blastChanged"));
+    QCOMPARE(queryBox->currentText(), QString("all"));
+}
+
+//Renaming a query in the BLAST dialog should change that query, no matter how
+//the table is sorted.
+void BandageTests::blastRenameSortedQueries()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    BlastQueries & blastQueries = g_blastSearch->m_blastQueries;
+
+    for (int column : {2, 4}) //Name and length
+    {
+        for (Qt::SortOrder order : {Qt::AscendingOrder, Qt::DescendingOrder})
+        {
+            QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+            BlastSearchDialog dialog;
+            auto * queries = dialog.findChild<QTableWidget *>("blastQueriesTableWidget");
+            auto * hits = dialog.findChild<QTableWidget *>("blastHitsTableWidget");
+            QVERIFY(queries && hits);
+            queries->sortByColumn(column, order);
+
+            QMap<BlastQuery *, QString> expectedNames;
+            for (BlastQuery * query : blastQueries.m_queries)
+                expectedNames[query] = query->getName();
+
+            //The second time, use a name which another query already has, so it
+            //gets a suffix.  When sorted by name, renaming can move the row.
+            for (bool nameTaken : {false, true})
+            {
+                const QString newName = nameTaken ? queries->item(0, 2)->text() : "a_new_name";
+                auto * item = dynamic_cast<TableWidgetItemName *>(queries->item(queries->rowCount() - 1, 2));
+                QVERIFY(item);
+                BlastQuery * query = item->getQuery();
+                item->setText(newName);
+                expectedNames[query] = nameTaken ? newName + "_2" : newName;
+
+                //The queries, both tables and the file given to BLAST should agree.
+                QStringList headers;
+                for (BlastQuery * q : blastQueries.m_queries)
+                {
+                    QCOMPARE(q->getName(), expectedNames[q]);
+                    headers << ">" + q->getName();
+                }
+                for (int row = 0; row < queries->rowCount(); ++row)
+                {
+                    auto * nameItem = dynamic_cast<TableWidgetItemName *>(queries->item(row, 2));
+                    QVERIFY(nameItem);
+                    QCOMPARE(nameItem->text(), nameItem->getQuery()->getName());
+                    auto * paths = qobject_cast<QPushButton *>(queries->cellWidget(row, 7));
+                    QVERIFY(paths);
+                    QCOMPARE(paths->text(), formatIntForDisplay(nameItem->getQuery()->getPathCount()));
+                    if (column == 2 && row > 0)
+                        QCOMPARE(queries->item(row - 1, 2)->text() < nameItem->text(), order == Qt::AscendingOrder);
+                }
+                QMap<QString, int> hitCounts;
+                for (int row = 0; row < hits->rowCount(); ++row)
+                    ++hitCounts[hits->item(row, 1)->text()];
+                for (BlastQuery * q : blastQueries.m_queries)
+                    QCOMPARE(hitCounts.value(q->getName()), q->hitCount());
+
+                QFile file(g_blastSearch->tempFilePath("nucl_queries.fasta"));
+                QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+                QStringList fileHeaders;
+                for (QString line : QString(file.readAll()).split("\n"))
+                    if (line.startsWith(">"))
+                        fileHeaders << line;
+                QCOMPARE(fileHeaders, headers);
+            }
+        }
     }
 }
 
