@@ -28,6 +28,9 @@ jobs:
           - os: windows-2022
             qt: '6.12.1'
             arch: win64_msvc2022_64
+            # aqtinstall 3.3.0 misses the Windows repository layout for Qt 6.11+.
+            # Remove this pin once a release includes miurahr/aqtinstall#1000.
+            aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b
 
     steps:
       - uses: actions/checkout@v6
@@ -65,6 +68,7 @@ jobs:
         with:
           version: ${{ matrix.qt }}
           arch: ${{ matrix.arch }}
+          aqtsource: ${{ matrix.aqtsource }}
 
       - name: Build on macOS and Linux
         if: runner.os != 'Windows'
