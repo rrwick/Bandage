@@ -1560,31 +1560,38 @@ bool AssemblyGraph::checkFirstLineOfFile(QString fullFileName, QString regExp)
     return false;
 }
 
-/* Split a QString according to CSV rules
- *
- * @param line  line of a csv
- * @param sep   field separator to use
- * @result      list of fields with escaping removed
- *
- * Known Bugs: CSV (as per RFC4180) allows multi-line fields (\r\n between "..."), which
- *             can't be parsed line-by line an hence isn't supported.
- */
-QStringList AssemblyGraph::splitCsv(QString line, QString sep)
+// Parse one CSV or TSV line. Quoted fields spanning multiple lines are unsupported.
+QStringList AssemblyGraph::splitCsv(const QString & line, QChar sep)
 {
-    QRegularExpression rx(R"(("(?:[^"]|"")*"|[^)" + sep + "]*)");
-    QStringList list;
+    if (!line.contains('"'))
+        return line.split(sep);
 
-    auto it = rx.globalMatch(line);
-    while (it.hasNext()) {
-        auto match = it.next();
-        QString field = match.captured().replace("\"\"", "\"");
-        if (field[0] == '"' && field[field.length() - 1] == '"') {
-            field = field.mid(1, field.length() - 2);
+    QStringList fields;
+    QString field;
+    bool quoted = false;
+    for (qsizetype i = 0; i < line.size(); ++i)
+    {
+        const QChar c = line[i];
+        if (!quoted && c == sep)
+        {
+            fields << field;
+            field.clear();
         }
-        list << field;
+        else if (c == '"' && (quoted || field.isEmpty()))
+        {
+            if (quoted && i + 1 < line.size() && line[i + 1] == '"')
+            {
+                field += '"';
+                ++i;
+            }
+            else
+                quoted = !quoted;
+        }
+        else
+            field += c;
     }
-
-    return list;
+    fields << field;
+    return fields;
 }
 
 /* Load data from CSV and add to deBruijnGraphNodes
@@ -1611,11 +1618,11 @@ bool AssemblyGraph::loadCSV(QString filename, QStringList * columns, QString * e
 
     // guess at separator; this assumes that any tab in the first line means
     // we have a tab separated file
-    QString sep = "\t";
-    if (line.split(sep).length() == 1)
+    QChar sep = '\t';
+    if (!line.contains(sep))
     {
-        sep = ",";
-        if (line.split(sep).length() == 1)
+        sep = ',';
+        if (!line.contains(sep))
         {
             *errormsg = "Neither tab nor comma in first line. Please check file format.";
             return false;
@@ -1666,7 +1673,7 @@ bool AssemblyGraph::loadCSV(QString filename, QStringList * columns, QString * e
         //If the colour value is something other than one of these, a colour will be assigned to the value.  That way
         //categorical names can be used and automatically given colours.
         QColor colour;
-        if (colourCol != -1 && cols.size() > colourCol)
+        if (colourCol != -1 && cols.size() > colourCol && !cols[colourCol].trimmed().isEmpty())
         {
             QString colourString = cols[colourCol];
             colour = QColor(colourString);

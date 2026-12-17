@@ -109,7 +109,7 @@ public:
                                          int nodeDistance);
     void addGraphicsItemsToScene(MyGraphicsScene * scene);
 
-    QStringList splitCsv(QString line, QString sep=",");
+    QStringList splitCsv(const QString & line, QChar sep = ',');
     bool loadCSV(QString filename, QStringList * columns, QString * errormsg, bool * coloursLoaded);
     std::vector<DeBruijnNode *> getStartingNodes(QString * errorTitle,
                                                  QString * errorMessage,

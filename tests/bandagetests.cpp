@@ -61,8 +61,10 @@ private slots:
     void pathFunctionsOnGfaSequencesInGraph();
     void pathFunctionsOnGfaSequencesInFasta();
     void graphLocationFunctions();
+    void splitCsv();
     void loadCsvData();
     void loadCsvDataTrinity();
+    void loadCsvLabelsAndColours();
     void blastTempDirectory();
     void blastProgramDiscovery();
     void blastMissingPrograms();
@@ -373,6 +375,17 @@ void BandageTests::graphLocationFunctions()
 
 
 
+void BandageTests::splitCsv()
+{
+    createGlobals();
+    QCOMPARE(g_assemblyGraph->splitCsv(""), QStringList{""});
+    QCOMPARE(g_assemblyGraph->splitCsv(",a,,b,,"), QStringList({"", "a", "", "b", "", ""}));
+    QCOMPARE(g_assemblyGraph->splitCsv("\"a,b\",\"\",\"say \"\"hi\"\"\",end"),
+             QStringList({"a,b", "", "say \"hi\"", "end"}));
+    QCOMPARE(g_assemblyGraph->splitCsv("a,b\t\t\"c\td\"\t", '\t'),
+             QStringList({"a,b", "", "c\td", ""}));
+}
+
 void BandageTests::loadCsvData()
 {
     createGlobals();
@@ -393,10 +406,7 @@ void BandageTests::loadCsvData()
     DeBruijnNode * node8Plus = g_assemblyGraph->m_deBruijnGraphNodes["8+"];
     DeBruijnNode * node9Plus = g_assemblyGraph->m_deBruijnGraphNodes["9+"];
 
-    // Only accept the exact extra fields observed with the current CSV parser.
-    if (columns == QStringList{"", "DATA1", "", "DATA2", "", "DATA3", ""})
-        QEXPECT_FAIL("", "Issue #125: spurious empty CSV fields", Abort);
-    QCOMPARE(columns.size(), 3);
+    QCOMPARE(columns, QStringList({"DATA1", "DATA2", "DATA3"}));
     QCOMPARE(errormsg, QString("There were 2 unmatched entries in the CSV."));
 
     QCOMPARE(node6Plus->getCsvLine(0), QString("SIX_PLUS"));
@@ -460,10 +470,7 @@ void BandageTests::loadCsvDataTrinity()
     DeBruijnNode * node3924Plus = g_assemblyGraph->m_deBruijnGraphNodes["19|c0_3924+"];
     DeBruijnNode * node3940Plus = g_assemblyGraph->m_deBruijnGraphNodes["19|c0_3940+"];
 
-    // Only accept the exact extra fields observed with the current CSV parser.
-    if (columns == QStringList{"", "DATA", ""})
-        QEXPECT_FAIL("", "Issue #125: spurious empty CSV fields", Abort);
-    QCOMPARE(columns.size(), 1);
+    QCOMPARE(columns, QStringList{"DATA"});
 
     QCOMPARE(node3912Plus->getCsvLine(0), QString("3912PLUS"));
     QCOMPARE(node3912Minus->getCsvLine(0), QString("3912MINUS"));
@@ -472,6 +479,43 @@ void BandageTests::loadCsvDataTrinity()
     QCOMPARE(node3923Plus->getCsvLine(0), QString("3923PLUS"));
     QCOMPARE(node3924Plus->getCsvLine(0), QString("3924PLUS"));
     QCOMPARE(node3940Plus->getCsvLine(0), QString("3940PLUS"));
+}
+
+void BandageTests::loadCsvLabelsAndColours()
+{
+    createGlobals();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "test.fastg")));
+    auto * node6 = g_assemblyGraph->m_deBruijnGraphNodes.value("6+");
+    auto * node7 = g_assemblyGraph->m_deBruijnGraphNodes.value("7+");
+    auto * node8 = g_assemblyGraph->m_deBruijnGraphNodes.value("8+");
+    QVERIFY(node6 && node7 && node8);
+    node6->setCustomColour(QColor("red"));
+
+    QTemporaryFile csv;
+    QVERIFY(csv.open());
+    const QByteArray data = "Node,\"Label, short\",Colour,Notes\n"
+                            "6,,,\"after two blanks\"\n"
+                            "7,\"seven, \"\"VII\"\"\",#123456,\n"
+                            "8,eight,\"\",last\n";
+    QCOMPARE(csv.write(data), data.size());
+    csv.close();
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadCSV", Q_ARG(QString, csv.fileName())));
+
+    auto * columns = window.findChild<QComboBox *>("csvComboBox");
+    QVERIFY(columns);
+    QCOMPARE(columns->count(), 3);
+    QCOMPARE(columns->itemText(0), QString("Label, short"));
+    QCOMPARE(columns->itemText(1), QString("Colour"));
+    QCOMPARE(columns->itemText(2), QString("Notes"));
+    QCOMPARE(node6->getAllCsvData(), QStringList({"", "", "after two blanks"}));
+    QCOMPARE(node7->getAllCsvData(), QStringList({"seven, \"VII\"", "#123456", ""}));
+    QCOMPARE(node8->getAllCsvData(), QStringList({"eight", "", "last"}));
+    QCOMPARE(g_settings->nodeColourScheme, CUSTOM_COLOURS);
+    QCOMPARE(node6->getCustomColour(), QColor("red"));
+    QCOMPARE(node7->getCustomColour(), QColor("#123456"));
+    QVERIFY(!node8->hasCustomColour());
 }
 
 void BandageTests::blastTempDirectory()

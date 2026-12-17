@@ -38,6 +38,5 @@ case. Keep the source fixtures in place. Both suites use temporary directories
 for generated files. The CLI script exits 1 for failed checks and 2 for a
 missing executable or ImageMagick.
 
-The two CSV tests report `XFAIL` for the known extra empty fields in
-[#125](https://github.com/rrwick/Bandage/issues/125). Qt counts those as
-passes in its totals. Remove the expected failures when fixing the parser.
+To check CSV and TSV import, pass `splitCsv`, `loadCsvData`, `loadCsvDataTrinity`
+and `loadCsvLabelsAndColours` to the Qt test executable.
