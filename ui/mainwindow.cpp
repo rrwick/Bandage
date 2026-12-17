@@ -33,6 +33,7 @@
 #include <QFile>
 #include <QTextStream>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include "settingsdialog.h"
 #include <stdlib.h>
 #include <time.h>
@@ -1160,15 +1161,6 @@ void MainWindow::saveImageEntireScene()
     const bool svg = selectedFilter == "SVG (*.svg)";
     if (fullFileName != "") //User did not hit cancel
     {
-        //The positionTextNodeCentre setting must be used for the entire scene
-        //or else only the labels in the current viewport will be shown.
-        bool positionTextNodeCentreSettingBefore = g_settings->positionTextNodeCentre;
-        g_settings->positionTextNodeCentre = true;
-
-        //Temporarily undo any rotation so labels appear upright.
-        double rotationBefore = g_graphicsView->getRotation();
-        g_graphicsView->undoRotation();
-
         m_imageFilter = selectedFilter;
 
         const QSize imageSize = g_absoluteZoom * m_scene->sceneRect().size().toSize();
@@ -1200,12 +1192,21 @@ void MainWindow::saveImageEntireScene()
 
         const QString error = writeGraphImage(fullFileName, imageSize, svg, [this](QPainter * painter)
         {
+            // Only override the view while rendering, after all size checks and prompts.
+            const bool centreLabels = g_settings->positionTextNodeCentre;
+            const double rotation = g_graphicsView->getRotation();
+            auto restoreView = qScopeGuard([centreLabels, rotation]()
+            {
+                g_settings->positionTextNodeCentre = centreLabels;
+                g_graphicsView->setRotation(rotation);
+            });
+
+            // Include labels outside the viewport and keep them upright.
+            g_settings->positionTextNodeCentre = true;
+            g_graphicsView->undoRotation();
             m_scene->setSceneRectangle();
             m_scene->render(painter);
         });
-
-        g_settings->positionTextNodeCentre = positionTextNodeCentreSettingBefore;
-        g_graphicsView->setRotation(rotationBefore);
         imageSaveFinished(fullFileName, error);
     }
 }

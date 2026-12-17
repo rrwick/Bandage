@@ -24,6 +24,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QTableWidget>
 #include <QWindow>
 #include <QDebug>
@@ -69,6 +70,8 @@ private slots:
     void csvImportFailure();
     void imageSaveFailure_data();
     void imageSaveFailure();
+    void oversizedImageExport_data();
+    void oversizedImageExport();
     void blastTempDirectory();
     void blastProgramDiscovery();
     void blastMissingPrograms();
@@ -641,6 +644,8 @@ void BandageTests::imageSaveFailure()
     QVERIFY(folder.isValid());
     g_memory->rememberedPath = folder.path();
     const QString path = folder.filePath("missing/" + filename);
+    g_graphicsView->setRotation(30.0);
+    g_settings->positionTextNodeCentre = false;
     QStringList warnings;
     QTimer respond;
     connect(&respond, &QTimer::timeout, &window, [&]()
@@ -667,6 +672,8 @@ void BandageTests::imageSaveFailure()
     QVERIFY(QMetaObject::invokeMethod(&window, action.constData()));
     QCOMPARE(warnings.size(), 1);
     QVERIFY(warnings.first().contains(filename));
+    QCOMPARE(g_graphicsView->getRotation(), 30.0);
+    QVERIFY(!g_settings->positionTextNodeCentre);
     QCOMPARE(g_memory->rememberedPath, folder.path());
     QVERIFY(!QFile::exists(path));
 
@@ -674,6 +681,8 @@ void BandageTests::imageSaveFailure()
     QVERIFY(QDir(folder.path()).mkdir("missing"));
     QVERIFY(QMetaObject::invokeMethod(&window, action.constData()));
     QVERIFY(warnings.isEmpty());
+    QCOMPARE(g_graphicsView->getRotation(), 30.0);
+    QVERIFY(!g_settings->positionTextNodeCentre);
     QCOMPARE(g_memory->rememberedPath, QFileInfo(path).absolutePath());
     if (filename.endsWith(".svg"))
     {
@@ -683,6 +692,69 @@ void BandageTests::imageSaveFailure()
     }
     else
         QVERIFY(!QImage(path).isNull());
+}
+
+void BandageTests::oversizedImageExport_data()
+{
+    QTest::addColumn<QSize>("size");
+    QTest::addColumn<bool>("expectQuestion");
+    QTest::newRow("too wide") << QSize(32768, 100) << false;
+    QTest::newRow("decline large image") << QSize(8000, 7000) << true;
+}
+
+void BandageTests::oversizedImageExport()
+{
+    QFETCH(QSize, size);
+    QFETCH(bool, expectQuestion);
+    createGlobals();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "test.fastg")));
+    QVERIFY(QMetaObject::invokeMethod(&window, "drawGraph"));
+    QTRY_VERIFY(!g_graphicsView->scene()->items().isEmpty());
+
+    // Exercise the size checks without allocating a large image.
+    QScopedValueRollback<double> zoom(g_absoluteZoom, 1.0);
+    g_graphicsView->scene()->setSceneRect(QRectF(QPointF(), size));
+    g_graphicsView->setRotation(30.0);
+    g_settings->positionTextNodeCentre = false;
+    const QTransform transform = g_graphicsView->transform();
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    g_memory->rememberedPath = folder.path();
+
+    QString message;
+    bool declined = false;
+    bool unchangedDuringPrompt = false;
+    QTimer respond;
+    connect(&respond, &QTimer::timeout, &window, [&]()
+    {
+        auto *modal = QApplication::activeModalWidget();
+        if (auto *picker = qobject_cast<QFileDialog *>(modal))
+            picker->QDialog::accept(); // Use the default graph.png.
+        else if (auto *box = qobject_cast<QMessageBox *>(modal))
+        {
+            message = box->text();
+            unchangedDuringPrompt = g_graphicsView->transform() == transform &&
+                                    !g_settings->positionTextNodeCentre;
+            if (auto *no = box->button(QMessageBox::No))
+            {
+                declined = true;
+                no->click();
+            }
+            else
+                box->accept();
+        }
+    });
+    respond.start(10);
+    QVERIFY(QMetaObject::invokeMethod(&window, "saveImageEntireScene"));
+    QVERIFY(message.contains(QString("%1x%2").arg(size.width()).arg(size.height())));
+    QCOMPARE(declined, expectQuestion);
+    QVERIFY(QDir(folder.path()).isEmpty());
+    QCOMPARE(g_graphicsView->getRotation(), 30.0);
+    QVERIFY(!g_settings->positionTextNodeCentre);
+    QCOMPARE(g_graphicsView->transform(), transform);
+    QVERIFY(unchangedDuringPrompt);
 }
 
 void BandageTests::blastTempDirectory()
