@@ -19,6 +19,7 @@
 #include "myprogressdialog.h"
 #include "ui_myprogressdialog.h"
 #include "../program/globals.h"
+#include <QKeyEvent>
 #include <QWindow>
 
 MyProgressDialog::MyProgressDialog(QWidget * parent, QString message, bool showCancelButton,
@@ -69,6 +70,18 @@ void MyProgressDialog::cancel()
     ui->cancelButton->setEnabled(false);
     m_cancelled = true;
     emit halt();
+}
+
+
+//By default, Escape hides a dialog. Here, that would unlock the window behind
+//it while the work is still going, so Escape instead acts like the cancel
+//button. If there is no cancel button, Escape does nothing.
+void MyProgressDialog::keyPressEvent(QKeyEvent * event)
+{
+    if (!event->matches(QKeySequence::Cancel))
+        QDialog::keyPressEvent(event);
+    else if (!ui->cancelWidget->isHidden())
+        ui->cancelButton->click();
 }
 
 

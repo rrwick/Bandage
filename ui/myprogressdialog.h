@@ -43,6 +43,9 @@ public slots:
     void setMaxValue(int max);
     void setValue(int value);
 
+protected:
+    void keyPressEvent(QKeyEvent * event);
+
 private:
     Ui::MyProgressDialog *ui;
     QString m_cancelMessage;

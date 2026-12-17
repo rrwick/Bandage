@@ -61,6 +61,7 @@ private slots:
     void blastTableColours();
     void blastFailedSearch();
     void progressDialogParent();
+    void progressDialogEscape();
     void blastQueryBoxAfterGraphEdit();
     void blastSearchFilters();
     void graphScope();
@@ -661,6 +662,31 @@ void BandageTests::progressDialogParent()
         progress.show();
         QVERIFY(progress.windowHandle());
         QCOMPARE(progress.windowHandle()->transientParent(), parent->windowHandle());
+    }
+}
+
+//Escape should never hide a progress dialog while the work is still going, as
+//that would unlock the window behind it.
+void BandageTests::progressDialogEscape()
+{
+    for (bool canCancel : {true, false})
+    {
+        MyProgressDialog progress(0, "Testing...", canCancel);
+        QSignalSpy halt(&progress, SIGNAL(halt()));
+        progress.show();
+
+        //Pressing Escape again should not cancel twice.
+        for (int i = 0; i < 2; ++i)
+        {
+            QTest::keyClick(&progress, Qt::Key_Escape);
+            QVERIFY(progress.isVisible());
+            QCOMPARE(progress.wasCancelled(), canCancel);
+            QCOMPARE(halt.count(), canCancel ? 1 : 0);
+        }
+
+        //Bandage closes some progress dialogs itself.
+        progress.close();
+        QVERIFY(!progress.isVisible());
     }
 }
 
