@@ -21,6 +21,7 @@
 
 #include "blasthit.h"
 #include "blastqueries.h"
+#include <atomic>
 #include <vector>
 #include <QString>
 #include <QList>
@@ -41,10 +42,12 @@ class BlastSearch
 public:
     BlastQueries m_blastQueries;
     QString m_blastOutput;
-    bool m_cancelBuildBlastDatabase;
-    bool m_cancelRunBlastSearch;
-    QProcess * m_makeblastdb;
-    QProcess * m_blast;
+
+    //The GUI sets these to ask a worker in another thread to stop.  Creating a
+    //new worker clears them.
+    std::atomic<bool> m_cancelBuildBlastDatabase{false};
+    std::atomic<bool> m_cancelRunBlastSearch{false};
+
     QList< QSharedPointer<BlastHit> > m_allHits;
 
     void clearBlastHits();
@@ -53,6 +56,8 @@ public:
     void findQueryPaths();
     static QString getNodeNameFromString(QString nodeString);
     bool findProgram(QString programName, QString * command);
+    static bool runProgram(QProcess * process, QString command, QStringList arguments,
+                           const std::atomic<bool> & cancelled);
     void clearSomeQueries(std::vector<BlastQuery *> queriesToRemove);
     bool createTempDirectory(const QString &parentDirectory);
     QString tempFilePath(const QString &name) const;

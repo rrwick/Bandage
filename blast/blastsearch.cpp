@@ -52,6 +52,9 @@ void BlastSearch::buildHitsFromBlastOutput()
 
     for (int i = 0; i < blastHitList.size(); ++i)
     {
+        if (m_cancelRunBlastSearch)
+            return;
+
         QString hitString = blastHitList[i];
         QStringList alignmentParts = hitString.split('\t');
 
@@ -206,6 +209,31 @@ bool BlastSearch::findProgram(QString programName, QString * command)
     return (find.exitCode() == 0);
 }
 #endif
+
+
+
+//This function runs a BLAST program and waits for it to finish, killing it if
+//the user cancels.  The process must only be used by the thread which created
+//it, so the GUI sets the cancelled flag instead of killing the process itself.
+//It returns whether the program ran successfully.
+bool BlastSearch::runProgram(QProcess * process, QString command, QStringList arguments,
+                             const std::atomic<bool> & cancelled)
+{
+    if (cancelled)
+        return false;
+
+    process->start(command, arguments);
+
+    bool finished = process->waitForFinished(50);
+    while (!finished && process->state() != QProcess::NotRunning)
+    {
+        if (cancelled)
+            process->kill();
+        finished = process->waitForFinished(50);
+    }
+
+    return finished && process->exitCode() == 0;
+}
 
 
 

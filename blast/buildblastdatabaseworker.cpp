@@ -30,12 +30,13 @@
 BuildBlastDatabaseWorker::BuildBlastDatabaseWorker(QString makeblastdbCommand) :
     m_makeblastdbCommand(makeblastdbCommand)
 {
+    //This is done here, not when the build begins, so the user can cancel
+    //before the worker's thread gets going.
+    g_blastSearch->m_cancelBuildBlastDatabase = false;
 }
 
 void BuildBlastDatabaseWorker::buildBlastDatabase()
 {
-    g_blastSearch->m_cancelBuildBlastDatabase = false;
-
     QFile file(g_blastSearch->tempFilePath("all_nodes.fasta"));
     file.open(QIODevice::WriteOnly | QIODevice::Text);
     QTextStream out(&file);
@@ -45,7 +46,8 @@ void BuildBlastDatabaseWorker::buildBlastDatabase()
     {
         if (g_blastSearch->m_cancelBuildBlastDatabase)
         {
-            emit finishedBuild("Build cancelled.");
+            m_error = "Build cancelled.";
+            emit finishedBuild(m_error);
             return;
         }
 
@@ -76,27 +78,23 @@ void BuildBlastDatabaseWorker::buildBlastDatabase()
     }
 
     QStringList makeblastdbArguments = { "-in", file.fileName(), "-dbtype", "nucl" };
-    g_blastSearch->m_makeblastdb = new QProcess();
-    g_blastSearch->m_makeblastdb->start(m_makeblastdbCommand, makeblastdbArguments);
+    QProcess makeblastdb;
+    bool success = BlastSearch::runProgram(&makeblastdb, m_makeblastdbCommand, makeblastdbArguments,
+                                           g_blastSearch->m_cancelBuildBlastDatabase);
 
-    bool finished = g_blastSearch->m_makeblastdb->waitForFinished(-1);
-
-    if (g_blastSearch->m_makeblastdb->exitCode() != 0 || !finished)
+    if (g_blastSearch->m_cancelBuildBlastDatabase)
+        m_error = "Build cancelled.";
+    else if (!success)
     {
         m_error = "There was a problem building the BLAST database";
-        QString stdErr = g_blastSearch->m_makeblastdb->readAllStandardError();
+        QString stdErr = makeblastdb.readAllStandardError();
         if (stdErr.length() > 0)
             m_error += ":\n\n" + stdErr;
         else
             m_error += ".";
     }
-    else if (g_blastSearch->m_cancelBuildBlastDatabase)
-        m_error = "Build cancelled.";
     else
         m_error = "";
 
     emit finishedBuild(m_error);
-
-    g_blastSearch->m_makeblastdb->deleteLater();
-    g_blastSearch->m_makeblastdb = 0;
 }

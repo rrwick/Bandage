@@ -17,6 +17,7 @@
 
 
 #include "blastquery.h"
+#include "blastsearch.h"
 #include "../program/settings.h"
 #include "../graph/path.h"
 #include "../graph/debruijnnode.h"
@@ -133,6 +134,9 @@ void BlastQuery::findQueryPaths()
 
         for (int j = 0; j < possibleEnds.size(); ++j)
         {
+            if (g_blastSearch->m_cancelRunBlastSearch)
+                return;
+
             BlastHit * end = possibleEnds[j];
             GraphLocation endLocation = end->getHitEnd();
 
@@ -215,6 +219,9 @@ void BlastQuery::findQueryPaths()
     //paths.
     for (int i = 0; i < sufficientCoveragePaths.size(); ++i)
     {
+        if (g_blastSearch->m_cancelRunBlastSearch)
+            return;
+
         bool throwOut = false;
         for (int j = 0; j < sufficientCoveragePaths.size(); ++j)
         {

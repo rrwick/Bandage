@@ -26,14 +26,14 @@
 RunBlastSearchWorker::RunBlastSearchWorker(QString blastnCommand, QString tblastnCommand, QString parameters) :
     m_blastnCommand(blastnCommand), m_tblastnCommand(tblastnCommand), m_parameters(parameters)
 {
-
+    //This is done here, not when the search begins, so the user can cancel
+    //before the worker's thread gets going.
+    g_blastSearch->m_cancelRunBlastSearch = false;
 }
 
 
 void RunBlastSearchWorker::runBlastSearch()
 {
-    g_blastSearch->m_cancelRunBlastSearch = false;
-
     bool success;
 
     if (g_blastSearch->m_blastQueries.getQueryCount(NUCLEOTIDE) > 0)
@@ -50,16 +50,20 @@ void RunBlastSearchWorker::runBlastSearch()
             return;
     }
 
+    //These can be slow, so they stop early if the user cancels.
+    g_blastSearch->buildHitsFromBlastOutput();
+    g_blastSearch->findQueryPaths();
+
     if (g_blastSearch->m_cancelRunBlastSearch)
     {
+        //Don't leave incomplete results behind.
+        g_blastSearch->clearBlastHits();
         m_error = "BLAST search cancelled.";
         emit finishedSearch(m_error);
         return;
     }
 
     //If the code got here, then the search completed successfully.
-    g_blastSearch->buildHitsFromBlastOutput();
-    g_blastSearch->findQueryPaths();
     g_blastSearch->m_blastQueries.searchOccurred();
     m_error = "";
     emit finishedSearch(m_error);
@@ -82,19 +86,11 @@ QString RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType, bool 
     blastCommandArguments << "-outfmt" << "6";
     blastCommandArguments += m_parameters.split(" ", Qt::SkipEmptyParts);
 
-    g_blastSearch->m_blast = new QProcess();
-    g_blastSearch->m_blast->start(blastCommand, blastCommandArguments);
+    QProcess blast;
+    *success = BlastSearch::runProgram(&blast, blastCommand, blastCommandArguments,
+                                       g_blastSearch->m_cancelRunBlastSearch);
 
-    bool finished = g_blastSearch->m_blast->waitForFinished(-1);
-    bool failed = (g_blastSearch->m_blast->exitCode() != 0 || !finished);
-    QString blastOutput = g_blastSearch->m_blast->readAllStandardOutput();
-    QString stdErr = g_blastSearch->m_blast->readAllStandardError();
-
-    //Clean up the process whether or not it succeeded.
-    g_blastSearch->m_blast->deleteLater();
-    g_blastSearch->m_blast = 0;
-
-    if (failed)
+    if (!*success)
     {
         if (g_blastSearch->m_cancelRunBlastSearch)
         {
@@ -104,16 +100,15 @@ QString RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType, bool 
         else
         {
             m_error = "There was a problem running the BLAST search";
+            QString stdErr = blast.readAllStandardError();
             if (stdErr.length() > 0)
                 m_error += ":\n\n" + stdErr;
             else
                 m_error += ".";
             emit finishedSearch(m_error);
         }
-        *success = false;
         return "";
     }
 
-    *success = true;
-    return blastOutput;
+    return blast.readAllStandardOutput();
 }

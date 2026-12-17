@@ -21,6 +21,7 @@
 #include "debruijnedge.h"
 #include "../blast/blasthit.h"
 #include "../blast/blastquery.h"
+#include "../blast/blastsearch.h"
 #include <QRegularExpression>
 #include "assemblygraph.h"
 #include <QStringList>
@@ -714,7 +715,14 @@ QList<Path> Path::getAllPossiblePaths(GraphLocation startLocation,
         //Make new unfinished paths by extending each of the paths.
         QList<Path> newUnfinishedPaths;
         for (int j = 0; j < unfinishedPaths.size(); ++j)
+        {
+            //The number of paths can become huge in a tangled graph, so check
+            //whether the user has cancelled the BLAST search.
+            if (g_blastSearch->m_cancelRunBlastSearch)
+                return QList<Path>();
+
             newUnfinishedPaths.append(unfinishedPaths[j].extendPathInAllPossibleWays());
+        }
         unfinishedPaths = newUnfinishedPaths;
     }
 

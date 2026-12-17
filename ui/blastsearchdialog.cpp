@@ -134,29 +134,22 @@ BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
     connect(ui->blastFiltersButton, SIGNAL(clicked(bool)), this, SLOT(openFiltersDialog()));
 }
 
-//This function stops a worker thread and its BLAST process, and waits until they
-//are done.  It keeps asking because a worker that is only just starting will
-//reset the cancel flag and might not have launched its process yet.
-static void stopWorkerThread(QThread * thread, bool * cancelFlag, QProcess ** process)
-{
-    if (thread == 0)
-        return;
-
-    thread->quit();
-    do
-    {
-        *cancelFlag = true;
-        if (*process != 0)
-            (*process)->kill();
-    } while (!thread->wait(50));
-}
-
-
 BlastSearchDialog::~BlastSearchDialog()
 {
-    //If Bandage is quitting, a database build or search might still be running.
-    stopWorkerThread(m_buildBlastDatabaseThread, &g_blastSearch->m_cancelBuildBlastDatabase, &g_blastSearch->m_makeblastdb);
-    stopWorkerThread(m_blastSearchThread, &g_blastSearch->m_cancelRunBlastSearch, &g_blastSearch->m_blast);
+    //If Bandage is quitting, a database build or search might still be running,
+    //so cancel it and wait for it to stop.
+    if (m_buildBlastDatabaseThread != 0)
+    {
+        buildBlastDatabaseCancelled();
+        m_buildBlastDatabaseThread->quit();
+        m_buildBlastDatabaseThread->wait();
+    }
+    if (m_blastSearchThread != 0)
+    {
+        runBlastSearchCancelled();
+        m_blastSearchThread->quit();
+        m_blastSearchThread->wait();
+    }
 
     delete ui;
     deleteQueryPathsDialog();
@@ -460,8 +453,6 @@ void BlastSearchDialog::blastDatabaseBuildFinished(QString error)
 void BlastSearchDialog::buildBlastDatabaseCancelled()
 {
     g_blastSearch->m_cancelBuildBlastDatabase = true;
-    if (g_blastSearch->m_makeblastdb != 0)
-        g_blastSearch->m_makeblastdb->kill();
 }
 
 void BlastSearchDialog::loadBlastQueriesFromFastaFileButtonClicked()
@@ -649,8 +640,6 @@ void BlastSearchDialog::runBlastSearchFinished(QString error)
 void BlastSearchDialog::runBlastSearchCancelled()
 {
     g_blastSearch->m_cancelRunBlastSearch = true;
-    if (g_blastSearch->m_blast != 0)
-        g_blastSearch->m_blast->kill();
 }
 
 

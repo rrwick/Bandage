@@ -30,6 +30,8 @@
 #include "../graph/assemblygraph.h"
 #include "../program/settings.h"
 #include "../blast/blastsearch.h"
+#include "../blast/buildblastdatabaseworker.h"
+#include "../blast/runblastsearchworker.h"
 #include "../ui/blastsearchdialog.h"
 #include "../ui/mainwindow.h"
 #include "../ui/mygraphicsview.h"
@@ -61,6 +63,9 @@ private slots:
     void blastTableColours();
     void blastFailedSearch();
     void blastDialogClosedDuringSearch();
+    void blastCancelledBeforeStart();
+    void blastCancelledWhileRunning();
+    void blastCancelledAfterRunning();
     void progressDialogParent();
     void progressDialogEscape();
     void blastQueryBoxAfterGraphEdit();
@@ -627,7 +632,6 @@ void BandageTests::blastFailedSearch()
     run->click();
     QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
     QVERIFY2(errorMessage.startsWith("There was a problem running the BLAST search"), qPrintable(errorMessage));
-    QVERIFY(g_blastSearch->m_blast == 0);
 
     QCOMPARE(g_blastSearch->m_allHits.size(), 0);
     QCOMPARE(hits->rowCount(), 0);
@@ -662,17 +666,161 @@ void BandageTests::blastDialogClosedDuringSearch()
     auto * run = dialog->findChild<QPushButton *>("runBlastSearchButton");
     QVERIFY(parameters && run);
 
-    //These parameters make the search take much longer than this test.
-    parameters->setText("-word_size 4 -evalue 1000000 -dust no");
+    //These parameters make the search take much longer than this test.  BLAST
+    //creates its output file when it starts.
+    const QString output = g_blastSearch->tempFilePath("slow_search_output");
+    parameters->setText("-word_size 4 -evalue 1000000 -dust no -out " + output);
     run->click();
-    QTRY_VERIFY_WITH_TIMEOUT(g_blastSearch->m_blast != 0 && g_blastSearch->m_blast->state() == QProcess::Running, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(output), 10000);
 
     QElapsedTimer timer;
     timer.start();
     dialog.reset();
-    QVERIFY(g_blastSearch->m_blast == 0);
     QVERIFY(timer.elapsed() < 5000);
     QVERIFY(g_blastSearch->m_allHits.isEmpty());
+}
+
+//The user might cancel before a worker has started its BLAST program.
+void BandageTests::blastCancelledBeforeStart()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+    g_blastSearch->clearBlastHits();
+
+    QString makeblastdb, blastn, tblastn;
+    QVERIFY(g_blastSearch->findProgram("makeblastdb", &makeblastdb));
+    QVERIFY(g_blastSearch->findProgram("blastn", &blastn));
+    QVERIFY(g_blastSearch->findProgram("tblastn", &tblastn));
+
+    BuildBlastDatabaseWorker cancelledBuild(makeblastdb);
+    g_blastSearch->m_cancelBuildBlastDatabase = true;
+    cancelledBuild.buildBlastDatabase();
+    QCOMPARE(cancelledBuild.m_error, QString("Build cancelled."));
+
+    RunBlastSearchWorker cancelledSearch(blastn, tblastn, "");
+    g_blastSearch->m_cancelRunBlastSearch = true;
+    cancelledSearch.runBlastSearch();
+    QCOMPARE(cancelledSearch.m_error, QString("BLAST search cancelled."));
+    QVERIFY(g_blastSearch->m_allHits.isEmpty());
+
+    //Cancelling should not affect the next build or search.
+    BuildBlastDatabaseWorker build(makeblastdb);
+    build.buildBlastDatabase();
+    QCOMPARE(build.m_error, QString());
+    RunBlastSearchWorker search(blastn, tblastn, "");
+    search.runBlastSearch();
+    QCOMPARE(search.m_error, QString());
+    QVERIFY(!g_blastSearch->m_allHits.isEmpty());
+}
+
+//Cancel using the progress dialog's button while a BLAST program is running.
+//This uses slow dummy programs so the timing is predictable.
+void BandageTests::blastCancelledWhileRunning()
+{
+#ifdef Q_OS_WIN32
+    QSKIP("The dummy BLAST programs are shell scripts");
+#endif
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+
+    QTemporaryDir programs;
+    QVERIFY(programs.isValid());
+    const QString started = programs.filePath("started");
+    auto addProgram = [&programs](QString name, QByteArray script)
+    {
+        QFile file(programs.filePath(name));
+        return file.open(QIODevice::WriteOnly) && file.write("#!/bin/sh\n" + script + "\n") > 0 &&
+                file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    };
+    const QByteArray directory = QFile::encodeName(programs.path());
+    QVERIFY(addProgram("which", "echo '" + directory + "'/\"$1\""));
+    for (QString name : {"makeblastdb", "blastn", "tblastn"})
+        QVERIFY(addProgram(name, "touch '" + directory + "/started'\nexec sleep 60"));
+
+    const QByteArray path = qgetenv("PATH");
+    auto restorePath = qScopeGuard([path]() {qputenv("PATH", path);});
+
+    BlastSearchDialog dialog;
+    QString message;
+    QTimer dismissMessages;
+    connect(&dismissMessages, &QTimer::timeout, &dialog, [&message]()
+    {
+        if (auto * box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        {
+            message = box->text();
+            box->accept();
+        }
+    });
+    dismissMessages.start(10);
+
+    //Start a build or search with the dummy programs, cancel it and return the
+    //message shown to the user.
+    auto cancelledMessage = [&](const char * slot) -> QString
+    {
+        message.clear();
+        QFile::remove(started);
+        qputenv("PATH", directory + ":" + path);
+        QMetaObject::invokeMethod(&dialog, slot);
+        qputenv("PATH", path);
+
+        if (!QTest::qWaitFor([&]() {return QFile::exists(started);}, 10000))
+            return "not started";
+        dialog.findChild<MyProgressDialog *>()->findChild<QPushButton *>("cancelButton")->click();
+        if (!QTest::qWaitFor([&]() {return !message.isEmpty() && dialog.findChild<MyProgressDialog *>() == 0;}, 5000))
+            return "not cancelled";
+        return message;
+    };
+
+    auto * build = dialog.findChild<QPushButton *>("buildBlastDatabaseButton");
+    auto * run = dialog.findChild<QPushButton *>("runBlastSearchButton");
+    QVERIFY(build && run);
+
+    QCOMPARE(cancelledMessage("buildBlastDatabaseInThread"), QString("Build cancelled."));
+    QVERIFY(build->isEnabled());
+    build->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<MyProgressDialog *>() == 0, 30000);
+    QVERIFY(!build->isEnabled());
+
+    g_blastSearch->loadBlastQueriesFromFastaFile(testDirectory + "test_query_paths.fasta");
+    QCOMPARE(cancelledMessage("runBlastSearchesInThread"), QString("BLAST search cancelled."));
+    QVERIFY(g_blastSearch->m_allHits.isEmpty());
+    QVERIFY(run->isEnabled());
+    message.clear();
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<MyProgressDialog *>() == 0, 30000);
+    QCOMPARE(message, QString());
+    QVERIFY(!g_blastSearch->m_allHits.isEmpty());
+}
+
+//Once BLAST has finished, Bandage still has to process the hits and find query
+//paths.  Both steps should stop if the user cancels.
+void BandageTests::blastCancelledAfterRunning()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+    QVERIFY(g_blastSearch->m_blastQueries.getQueryPathCount() > 0);
+
+    g_blastSearch->m_cancelRunBlastSearch = true;
+    g_blastSearch->findQueryPaths();
+    QCOMPARE(g_blastSearch->m_blastQueries.getQueryPathCount(), 0);
+
+    const QString blastOutput = g_blastSearch->m_blastOutput;
+    QVERIFY(!blastOutput.isEmpty());
+    g_blastSearch->clearBlastHits();
+    g_blastSearch->m_blastOutput = blastOutput;
+    g_blastSearch->buildHitsFromBlastOutput();
+    QVERIFY(g_blastSearch->m_allHits.isEmpty());
+
+    //The next search should work as normal.
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+    QVERIFY(g_blastSearch->m_blastQueries.getQueryPathCount() > 0);
 }
 
 //Progress dialogs opened from a tool window, such as the BLAST search dialog,
