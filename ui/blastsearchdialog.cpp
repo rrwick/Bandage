@@ -607,6 +607,9 @@ void BlastSearchDialog::runBlastSearchFinished(QString error)
 {
     if (error != "")
     {
+        //The previous results were cleared when the search began, so stop
+        //showing them in the queries table.
+        fillQueriesTable();
         QMessageBox::warning(this, "Error", error);
         setUiStep(READY_FOR_BLAST_SEARCH);
     }

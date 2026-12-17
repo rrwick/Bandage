@@ -18,6 +18,9 @@
 
 #include <QtTest/QtTest>
 #include <QCheckBox>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QTableWidget>
 #include <QDebug>
 #include "ogdf/basic/Graph.h"
@@ -52,6 +55,7 @@ private slots:
     void blastTempDirectory();
     void blastSearch();
     void blastTableColours();
+    void blastFailedSearch();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -546,6 +550,92 @@ void BandageTests::blastTableColours()
         for (int column = 1; column < hits->columnCount(); ++column)
             QCOMPARE(hits->item(row, column)->foreground().style() == Qt::NoBrush, shown);
     }
+}
+
+//After a failed search, the dialog's tables, the query paths and the stored
+//hits should all agree that there are no results.
+void BandageTests::blastFailedSearch()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    g_settings->blastEValueFilter.on = true;
+    g_settings->blastEValueFilter = SciNot(1.0, -5);
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+
+    BlastQueries & blastQueries = g_blastSearch->m_blastQueries;
+    const int hitCount = g_blastSearch->m_allHits.size();
+    const int pathCount = blastQueries.getQueryPathCount();
+    QVERIFY(hitCount > 0);
+    QVERIFY(pathCount > 0);
+
+    BlastSearchDialog dialog;
+    auto * queries = dialog.findChild<QTableWidget *>("blastQueriesTableWidget");
+    auto * hits = dialog.findChild<QTableWidget *>("blastHitsTableWidget");
+    auto * parameters = dialog.findChild<QLineEdit *>("parametersLineEdit");
+    auto * run = dialog.findChild<QPushButton *>("runBlastSearchButton");
+    QVERIFY(queries && hits && parameters && run);
+
+    //The name, hits, query cover and paths shown for each query.
+    auto shownResults = [queries]()
+    {
+        QStringList rows;
+        for (int row = 0; row < queries->rowCount(); ++row)
+        {
+            auto * paths = qobject_cast<QPushButton *>(queries->cellWidget(row, 7));
+            rows << QStringList({queries->item(row, 2)->text(), queries->item(row, 5)->text(),
+                                 queries->item(row, 6)->text(),
+                                 paths ? paths->text() : queries->item(row, 7)->text()}).join("|");
+        }
+        rows.sort();
+        return rows;
+    };
+
+    const QStringList resultsBefore = shownResults();
+    QStringList noResults;
+    for (BlastQuery * query : blastQueries.m_queries)
+        noResults << query->getName() + "|-|-|-";
+    noResults.sort();
+    QCOMPARE(hits->rowCount(), hitCount);
+    QVERIFY(resultsBefore != noResults);
+
+    //Dismiss the error message, noting what the table behind it shows.
+    QString errorMessage;
+    QStringList resultsBehindMessage;
+    QTimer dismissMessages;
+    connect(&dismissMessages, &QTimer::timeout, &dialog, [&]()
+    {
+        if (auto * message = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        {
+            errorMessage = message->text();
+            resultsBehindMessage = shownResults();
+            message->accept();
+        }
+    });
+    dismissMessages.start(10);
+
+    parameters->setText("-not_a_blast_option");
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
+    QVERIFY2(errorMessage.startsWith("There was a problem running the BLAST search"), qPrintable(errorMessage));
+
+    QCOMPARE(g_blastSearch->m_allHits.size(), 0);
+    QCOMPARE(hits->rowCount(), 0);
+    QCOMPARE(blastQueries.getQueryPathCount(), 0);
+    QCOMPARE(resultsBehindMessage, noResults);
+    QCOMPARE(shownResults(), noResults);
+
+    //A successful retry should bring back the original results.
+    errorMessage.clear();
+    parameters->clear();
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
+    QCOMPARE(errorMessage, QString());
+    QCOMPARE(g_blastSearch->m_allHits.size(), hitCount);
+    QCOMPARE(hits->rowCount(), hitCount);
+    QCOMPARE(blastQueries.getQueryPathCount(), pathCount);
+    QCOMPARE(shownResults(), resultsBefore);
 }
 
 void BandageTests::blastSearchFilters()

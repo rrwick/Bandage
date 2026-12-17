@@ -82,6 +82,9 @@ QString BlastQuery::getTypeString() const
 void BlastQuery::clearSearchResults()
 {
     m_searchedFor = false;
+
+    //The paths hold pointers to the hits, so they must be cleared together.
+    m_paths.clear();
     m_hits.clear();
 }
 
