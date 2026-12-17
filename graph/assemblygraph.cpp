@@ -17,6 +17,7 @@
 
 
 #include "assemblygraph.h"
+#include <QHash>
 #include <QMapIterator>
 #include "../program/globals.h"
 #include "../program/settings.h"
@@ -1605,8 +1606,7 @@ QStringList AssemblyGraph::splitCsv(const QString & line, QChar sep)
  */
 bool AssemblyGraph::loadCSV(QString filename, QStringList * columns, QString * errormsg, bool * coloursLoaded)
 {
-    clearAllCsvData();
-
+    errormsg->clear();
     QFile inputFile(filename);
     if (!inputFile.open(QIODevice::ReadOnly))
     {
@@ -1647,17 +1647,22 @@ bool AssemblyGraph::loadCSV(QString filename, QStringList * columns, QString * e
         if (header == "colour" || header == "color")
         {
             colourCol = i;
-            *coloursLoaded = true;
             break;
         }
     }
 
-    *columns = headers;
+    // Keep the old labels and colours until the whole file has been read.
+    struct CsvData
+    {
+        QStringList fields;
+        QColor colour;
+    };
+    QHash<DeBruijnNode *, CsvData> pending;
     int columnCount = headers.size();
     QMap<QString, QColor> colourCategories;
     std::vector<QColor> presetColours = getPresetColours();
 
-    while (!in.atEnd())
+    while (!in.atEnd() && inputFile.error() == QFile::NoError)
     {
         QApplication::processEvents();
 
@@ -1681,7 +1686,7 @@ bool AssemblyGraph::loadCSV(QString filename, QStringList * columns, QString * e
             {
                 if (!colourCategories.contains(colourString))
                 {
-                    int nextColourIndex = colourCategories.size();
+                    const size_t nextColourIndex = colourCategories.size() % presetColours.size();
                     colourCategories[colourString] = presetColours[nextColourIndex];
                 }
                 colour = colourCategories[colourString];
@@ -1692,19 +1697,39 @@ bool AssemblyGraph::loadCSV(QString filename, QStringList * columns, QString * e
         while (cols.size() > columnCount)
             cols.pop_back();
 
-        if (nodeName != "" && m_deBruijnGraphNodes.contains(nodeName))
+        if (auto * node = m_deBruijnGraphNodes.value(nodeName))
         {
-            m_deBruijnGraphNodes[nodeName]->setCsvData(cols);
+            CsvData & data = pending[node];
+            data.fields = cols;
             if (colour.isValid())
-                m_deBruijnGraphNodes[nodeName]->setCustomColour(colour);
+                data.colour = colour;
         }
         else
             ++unmatched_nodes;
     }
 
-    if (unmatched_nodes)
-        *errormsg = "There were " + QString::number(unmatched_nodes) + " unmatched entries in the CSV.";
+    if (inputFile.error() != QFile::NoError || in.status() != QTextStream::Ok)
+    {
+        *errormsg = "Unable to read from specified file.";
+        return false;
+    }
 
+    if (unmatched_nodes == 1)
+        *errormsg = "1 row in the CSV file was skipped because its node name "
+                    "did not match any node in the graph.";
+    else if (unmatched_nodes)
+        *errormsg = QString("%1 rows in the CSV file were skipped because their node names "
+                            "did not match any node in the graph.").arg(unmatched_nodes);
+
+    clearAllCsvData();
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it)
+    {
+        it.key()->setCsvData(it->fields);
+        if (it->colour.isValid())
+            it.key()->setCustomColour(it->colour);
+    }
+    *columns = headers;
+    *coloursLoaded = colourCol != -1;
     return true;
 }
 

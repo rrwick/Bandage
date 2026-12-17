@@ -233,7 +233,7 @@ void printImageUsage(QTextStream * out, bool all)
     text << "";
     text << "Options:  --height <int>      Image height (default: 1000)";
     text << "--width <int>       Image width (default: not set)";
-    text << "--color <file>       csv file with 2 column first the node name second the node color";
+    text << "--colors <file>     CSV or TSV file with node names in the first column and a column headed Colour or Color";
     text << "";
     text << "If only height or width is set, the other will be determined automatically. If both are set, the image will be exactly that size.";
     text << "";

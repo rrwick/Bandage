@@ -65,6 +65,8 @@ private slots:
     void loadCsvData();
     void loadCsvDataTrinity();
     void loadCsvLabelsAndColours();
+    void csvColourCategories();
+    void csvImportFailure();
     void blastTempDirectory();
     void blastProgramDiscovery();
     void blastMissingPrograms();
@@ -407,7 +409,8 @@ void BandageTests::loadCsvData()
     DeBruijnNode * node9Plus = g_assemblyGraph->m_deBruijnGraphNodes["9+"];
 
     QCOMPARE(columns, QStringList({"DATA1", "DATA2", "DATA3"}));
-    QCOMPARE(errormsg, QString("There were 2 unmatched entries in the CSV."));
+    QCOMPARE(errormsg, QString("2 rows in the CSV file were skipped because their node names "
+                               "did not match any node in the graph."));
 
     QCOMPARE(node6Plus->getCsvLine(0), QString("SIX_PLUS"));
     QCOMPARE(node6Plus->getCsvLine(1), QString("6plus"));
@@ -516,6 +519,95 @@ void BandageTests::loadCsvLabelsAndColours()
     QCOMPARE(node6->getCustomColour(), QColor("red"));
     QCOMPARE(node7->getCustomColour(), QColor("#123456"));
     QVERIFY(!node8->hasCustomColour());
+}
+
+void BandageTests::csvColourCategories()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test.Trinity.fasta"));
+    const auto palette = getPresetColours();
+    const int count = int(palette.size());
+    const auto nodes = g_assemblyGraph->m_deBruijnGraphNodes.values();
+    QVERIFY(count > 1 && nodes.size() >= count + 3);
+
+    QTemporaryFile csv;
+    QVERIFY(csv.open());
+    QTextStream out(&csv);
+    out << "Node,Color\n";
+    for (int i = 0; i < count + 2; ++i)
+        out << nodes[i]->getName() << ",group" << i << "\n";
+    out << nodes[count + 2]->getName() << ",group1\n";
+    out.flush();
+    csv.close();
+
+    QStringList columns;
+    QString message;
+    bool coloursLoaded = false;
+    QVERIFY(g_assemblyGraph->loadCSV(csv.fileName(), &columns, &message, &coloursLoaded));
+    QVERIFY(coloursLoaded);
+    QVERIFY(message.isEmpty());
+    for (int i = 0; i < count + 2; ++i)
+        QCOMPARE(nodes[i]->getCustomColour(), palette[i % count]);
+    QCOMPARE(nodes[count + 2]->getCustomColour(), palette[1]);
+}
+
+void BandageTests::csvImportFailure()
+{
+    createGlobals();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "test.fastg")));
+    auto * node = g_assemblyGraph->m_deBruijnGraphNodes.value("6+");
+    auto * columns = window.findChild<QComboBox *>("csvComboBox");
+    QVERIFY(node && columns);
+
+    QString message;
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, &window, [&]()
+    {
+        if (auto * box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+        {
+            message = box->text();
+            box->accept();
+        }
+    });
+    dismiss.start(10);
+
+    QTemporaryFile csv;
+    QVERIFY(csv.open());
+    QVERIFY(csv.write("Node,Colour,Label\n6,red,original\n") > 0);
+    csv.close();
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadCSV", Q_ARG(QString, csv.fileName())));
+    QVERIFY(message.isEmpty());
+    columns->setCurrentIndex(1);
+
+    QTemporaryFile invalid;
+    QVERIFY(invalid.open());
+    QVERIFY(invalid.write("Not a CSV\n") > 0);
+    invalid.close();
+    for (const QString & path : {invalid.fileName(), invalid.fileName() + ".missing"})
+    {
+        message.clear();
+        QVERIFY(QMetaObject::invokeMethod(&window, "loadCSV", Q_ARG(QString, path)));
+        QCOMPARE(node->getCsvLine(1), QString("original"));
+        QCOMPARE(node->getCustomColour(), QColor("red"));
+        QCOMPARE(columns->currentText(), QString("Label"));
+        QCOMPARE(g_settings->displayNodeCsvDataCol, 1);
+        QVERIFY(message.contains(QFileInfo(path).fileName()));
+        QVERIFY(message.contains(path == invalid.fileName() ? "comma" : "read"));
+    }
+
+    // A valid file with an unmatched row still replaces the old labels.
+    QTemporaryFile partial;
+    QVERIFY(partial.open());
+    QVERIFY(partial.write("Node,Label\n6,updated\nunknown,skipped\n") > 0);
+    partial.close();
+    message.clear();
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadCSV", Q_ARG(QString, partial.fileName())));
+    QCOMPARE(columns->currentIndex(), 0);
+    QCOMPARE(node->getCsvLine(0), QString("updated"));
+    QCOMPARE(message, QString("1 row in the CSV file was skipped because its node name "
+                              "did not match any node in the graph."));
 }
 
 void BandageTests::blastTempDirectory()

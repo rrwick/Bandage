@@ -104,6 +104,20 @@ image_size narrow.png 50 "" --width 50
 image_size portrait.png 400 500 --width 400 --height 500
 image_size landscape.png 500 400 --width 500 --height 400
 
+check 0 "*" "" image --help
+if [[ $(normalise stdout) == *"--colors <file>"* ]]; then
+    result pass "image help lists --colors"
+else
+    result fail "image help missing --colors"
+fi
+printf 'Node,Colour\n6,#123abc\n' > colours.csv
+check 0 "" "" image test.fastg colours.svg --colors colours.csv
+if grep -qi '#123abc' colours.svg; then
+    result pass "SVG uses the imported node colour"
+else
+    result fail "SVG missing the imported node colour"
+fi
+
 # Check tab separators and column order as well as values. Reload a reduced graph.
 check_preserves_files 0 $'test.fastg\t44\t59\t77\t77\t214441\t211053\t0\t0%\t1\t214441\t0\t35628\t78\t128\t356\t2139\t52213\t42.1417\t218160' "" info test.fastg --tsv
 check_preserves_files 0 "" "" reduce test.fastg "reduced graph" --scope aroundnodes --nodes 1 --distance 0

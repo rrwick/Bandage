@@ -38,5 +38,6 @@ case. Keep the source fixtures in place. Both suites use temporary directories
 for generated files. The CLI script exits 1 for failed checks and 2 for a
 missing executable or ImageMagick.
 
-To check CSV and TSV import, pass `splitCsv`, `loadCsvData`, `loadCsvDataTrinity`
-and `loadCsvLabelsAndColours` to the Qt test executable.
+To check CSV and TSV import, pass `splitCsv`, `loadCsvData`, `loadCsvDataTrinity`,
+`loadCsvLabelsAndColours`, `csvColourCategories` and `csvImportFailure` to the
+Qt test executable.

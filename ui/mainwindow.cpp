@@ -263,41 +263,42 @@ void MainWindow::loadCSV(QString fullFileName)
 
     QString errormsg;
     QStringList columns;
+    bool coloursLoaded = false;
+    bool success = false;
 
     try
     {
         MyProgressDialog progress(this, "Loading CSV...", false);
         progress.setWindowModality(Qt::WindowModal);
         progress.show();
-
-        bool coloursLoaded = false;
-        bool success = g_assemblyGraph->loadCSV(fullFileName, &columns, &errormsg, &coloursLoaded);
-
-        if (success)
-        {
-            ui->csvCheckBox->setChecked(true);
-            ui->csvComboBox->setEnabled(true);
-            ui->csvComboBox->clear();
-            ui->csvComboBox->addItems(columns);
-            g_settings->displayNodeCsvDataCol = 0;
-            if (coloursLoaded)
-            {
-                if (ui->coloursComboBox->currentIndex() != 6)
-                    ui->coloursComboBox->setCurrentIndex(6);
-                else
-                    switchColourScheme();
-            }
-        }
+        success = g_assemblyGraph->loadCSV(fullFileName, &columns, &errormsg, &coloursLoaded);
     }
-
     catch (...)
     {
-        QString errorTitle = "Error loading CSV";
-        QString errorMessage = "There was an error when attempting to load:\n"
-                               + fullFileName + "\n\n"
-                               "Please verify that this file has the correct format.";
-        QMessageBox::warning(this, errorTitle, errorMessage);
+        errormsg = "Please verify that this file has the correct format.";
     }
+
+    if (!success)
+    {
+        QMessageBox::warning(this, "Error loading CSV",
+                             "Could not load " + QFileInfo(fullFileName).fileName() + ".\n\n" + errormsg);
+        return;
+    }
+
+    ui->csvCheckBox->setChecked(true);
+    ui->csvComboBox->setEnabled(true);
+    ui->csvComboBox->clear();
+    ui->csvComboBox->addItems(columns);
+    g_settings->displayNodeCsvDataCol = 0;
+    if (coloursLoaded)
+    {
+        if (ui->coloursComboBox->currentIndex() != 6)
+            ui->coloursComboBox->setCurrentIndex(6);
+        else
+            switchColourScheme();
+    }
+    if (!errormsg.isEmpty())
+        QMessageBox::information(this, "CSV loaded", errormsg);
 }
 
 
