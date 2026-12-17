@@ -121,10 +121,6 @@ BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
         setUiStep(BLAST_SEARCH_COMPLETE);
     }
 
-    //Call this function to disable rows in either table that are for queries
-    //the user has hidden.
-    queryShownChanged();
-
     setInfoTexts();
 
     connect(ui->buildBlastDatabaseButton, SIGNAL(clicked()), this, SLOT(buildBlastDatabaseInThread()));
@@ -195,6 +191,14 @@ void BlastSearchDialog::fillQueriesTable()
 
     ui->blastQueriesTableWidget->setSortingEnabled(true);
     ui->blastQueriesTableWidget->blockSignals(false);
+}
+
+static void setRowTextColour(QTableWidget * table, int row, int firstTextColumn, bool hidden)
+{
+    // An empty brush restores the table's own text colour in both light and dark mode.
+    const QBrush foreground = hidden ? QBrush(QColor(150, 150, 150)) : QBrush();
+    for (int column = firstTextColumn; column < table->columnCount(); ++column)
+        table->item(row, column)->setForeground(foreground);
 }
 
 void BlastSearchDialog::makeQueryRow(int row)
@@ -279,6 +283,8 @@ void BlastSearchDialog::makeQueryRow(int row)
     ui->blastQueriesTableWidget->setItem(row, 7, paths);
     if (pathsButton != 0)
         ui->blastQueriesTableWidget->setCellWidget(row, 7, pathsButton);
+    if (query->isHidden())
+        setRowTextColour(ui->blastQueriesTableWidget, row, 2, true);
 }
 
 
@@ -356,6 +362,8 @@ void BlastSearchDialog::fillHitsTable()
         ui->blastHitsTableWidget->setItem(i, 11, nodeEnd);
         ui->blastHitsTableWidget->setItem(i, 12, eValue);
         ui->blastHitsTableWidget->setItem(i, 13, bitScore);
+        if (hitQuery->isHidden())
+            setRowTextColour(ui->blastHitsTableWidget, i, 1, true);
     }
 
     ui->blastHitsTableWidget->resizeColumns();
@@ -951,10 +959,6 @@ void BlastSearchDialog::queryShownChanged()
 {
     ui->blastQueriesTableWidget->blockSignals(true);
 
-    QTableWidgetItem tempItem;
-    QColor shownColour = tempItem.foreground().color();
-    QColor hiddenColour = QColor(150, 150, 150);
-
     for (int i = 0; i < ui->blastQueriesTableWidget->rowCount(); ++i)
     {
         QString queryName = ui->blastQueriesTableWidget->item(i, 2)->text();
@@ -969,15 +973,7 @@ void BlastSearchDialog::queryShownChanged()
             continue;
         shownItem->m_shown = query->isShown();
 
-        QColor colour = shownColour;
-        if (query->isHidden())
-            colour = hiddenColour;
-        ui->blastQueriesTableWidget->item(i, 2)->setForeground(colour);
-        ui->blastQueriesTableWidget->item(i, 3)->setForeground(colour);
-        ui->blastQueriesTableWidget->item(i, 4)->setForeground(colour);
-        ui->blastQueriesTableWidget->item(i, 5)->setForeground(colour);
-        ui->blastQueriesTableWidget->item(i, 6)->setForeground(colour);
-        ui->blastQueriesTableWidget->item(i, 7)->setForeground(colour);
+        setRowTextColour(ui->blastQueriesTableWidget, i, 2, query->isHidden());
     }
 
     for (int i = 0; i < ui->blastHitsTableWidget->rowCount(); ++i)
@@ -987,22 +983,7 @@ void BlastSearchDialog::queryShownChanged()
         if (query == 0)
             continue;
 
-        QColor colour = shownColour;
-        if (query->isHidden())
-            colour = hiddenColour;
-
-        ui->blastHitsTableWidget->item(i, 1)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 2)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 3)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 4)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 5)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 6)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 7)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 8)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 9)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 10)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 11)->setForeground(colour);
-        ui->blastHitsTableWidget->item(i, 12)->setForeground(colour);
+        setRowTextColour(ui->blastHitsTableWidget, i, 1, query->isHidden());
     }
 
     ui->blastQueriesTableWidget->blockSignals(false);

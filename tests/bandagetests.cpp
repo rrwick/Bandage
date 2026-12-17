@@ -17,12 +17,15 @@
 
 
 #include <QtTest/QtTest>
+#include <QCheckBox>
+#include <QTableWidget>
 #include <QDebug>
 #include "ogdf/basic/Graph.h"
 #include "ogdf/basic/GraphAttributes.h"
 #include "../graph/assemblygraph.h"
 #include "../program/settings.h"
 #include "../blast/blastsearch.h"
+#include "../ui/blastsearchdialog.h"
 #include "../ui/mygraphicsview.h"
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
@@ -48,6 +51,7 @@ private slots:
     void loadCsvDataTrinity();
     void blastTempDirectory();
     void blastSearch();
+    void blastTableColours();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -510,6 +514,39 @@ void BandageTests::blastSearch()
 }
 
 
+
+void BandageTests::blastTableColours()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test.fastg"));
+    g_settings->blastQueryFilename = testDirectory + "test_queries1.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+
+    BlastSearchDialog dialog;
+    auto * queries = dialog.findChild<QTableWidget *>("blastQueriesTableWidget");
+    auto * hits = dialog.findChild<QTableWidget *>("blastHitsTableWidget");
+    QVERIFY(queries && hits && queries->rowCount() && hits->rowCount());
+    QVERIFY(queries->cellWidget(0, 1));
+    auto * show = queries->cellWidget(0, 1)->findChild<QCheckBox *>();
+    QVERIFY(show && show->isChecked());
+
+    // The tables can be sorted independently. Find a hit for the first query.
+    int row = 0;
+    while (row < hits->rowCount() && hits->item(row, 1)->text() != queries->item(0, 2)->text())
+        ++row;
+    QVERIFY(row < hits->rowCount());
+
+    // An unset foreground lets Qt follow the current light or dark palette.
+    for (bool shown : {true, false, true})
+    {
+        show->setChecked(shown);
+        for (int column = 2; column < queries->columnCount(); ++column)
+            QCOMPARE(queries->item(0, column)->foreground().style() == Qt::NoBrush, shown);
+        for (int column = 1; column < hits->columnCount(); ++column)
+            QCOMPARE(hits->item(row, column)->foreground().style() == Qt::NoBrush, shown);
+    }
+}
 
 void BandageTests::blastSearchFilters()
 {
