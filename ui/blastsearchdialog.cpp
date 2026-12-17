@@ -21,6 +21,7 @@
 
 #include <QFileDialog>
 #include <QFile>
+#include <QFileInfo>
 #include <QTextStream>
 #include <QString>
 #include "../blast/blasthit.h"
@@ -35,8 +36,13 @@
 #include "enteroneblastquerydialog.h"
 #include "../graph/assemblygraph.h"
 #include "../blast/blastsearch.h"
-#include <QProcessEnvironment>
-#include <QMessageBox>
+#include "../blast/blastprograms.h"
+#include <QTimer>
+#ifdef Q_OS_UNIX
+#include <pwd.h>
+#include <signal.h>
+#include <unistd.h>
+#endif
 #include <QThread>
 #include "../blast/buildblastdatabaseworker.h"
 #include "../blast/runblastsearchworker.h"
@@ -55,8 +61,7 @@
 BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
     QDialog(parent),
     ui(new Ui::BlastSearchDialog),
-    m_makeblastdbCommand("makeblastdb"), m_blastnCommand("blastn"),
-    m_tblastnCommand("tblastn"), m_queryPathsDialog(0)
+    m_queryPathsDialog(0)
 {
     ui->setupUi(this);
 
@@ -391,6 +396,131 @@ void BlastSearchDialog::fillHitsTable()
     ui->blastHitsTableWidget->setSortingEnabled(true);
 }
 
+#ifdef Q_OS_UNIX
+//Desktop launchers often omit PATH entries set by shell startup files.
+//Only ask the user's own shell, with a fixed command and no graph or query data.
+//An empty list means discovery failed. nullopt means the user cancelled.
+static std::optional<QStringList> shellSearchPath(QWidget *parent)
+{
+    QString shell = qEnvironmentVariable("SHELL");
+    if (shell.isEmpty())
+    {
+        if (const auto *account = getpwuid(getuid()))
+            shell = QFile::decodeName(account->pw_shell);
+    }
+    if (!QDir::isAbsolutePath(shell))
+        return QStringList{};
+
+    QString options = "-ilc";
+#ifdef Q_OS_LINUX
+    //Linux terminal emulators commonly start interactive, non-login Bash.
+    //A login Bash skips .bashrc unless the user's profile sources it.
+    if (QFileInfo(shell).fileName() == "bash")
+        options = "-ic";
+#endif
+
+    QProcess process;
+    process.setWorkingDirectory(QDir::homePath());
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    //Isolate the shell and its startup commands from Bandage's terminal.
+    process.setChildProcessModifier([]() { setsid(); });
+    process.start(shell, {options, R"(printf '\000BANDAGE_PATH\000%s\000' "$PATH")"});
+
+    //Avoid flashing a popup for fast startup files. Keep the GUI responsive
+    //and give slow or interactive startup scripts a deadline.
+    constexpr int delayMs = 100;
+    constexpr int timeoutMs = 3000;
+    if (!process.waitForFinished(delayMs) && process.state() != QProcess::NotRunning)
+    {
+        MyProgressDialog progress(parent, "Looking for BLAST+...", true, "Cancel", "Cancelling...",
+                                  "Stop looking for BLAST+ in your shell's PATH.");
+        QObject::connect(&process, &QProcess::finished, &progress, &QDialog::accept);
+        QObject::connect(&progress, &MyProgressDialog::halt, &progress, &QDialog::reject);
+        QTimer::singleShot(timeoutMs - delayMs, &progress, &QDialog::reject);
+        progress.exec();
+        if (process.state() != QProcess::NotRunning)
+        {
+            //Also stop a startup command the shell might be waiting for.
+            if (process.processId() > 0)
+                ::kill(-pid_t(process.processId()), SIGKILL);
+            process.kill();
+            process.waitForFinished();
+        }
+        if (progress.wasCancelled())
+            return std::nullopt;
+    }
+
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0)
+        return QStringList{};
+
+    //Ignore greetings and other output before or after the marked value.
+    const auto fields = process.readAllStandardOutput().split('\0');
+    const auto marker = fields.indexOf("BANDAGE_PATH");
+    if (marker < 1 || marker + 2 >= fields.size())
+        return QStringList{};
+
+    QStringList paths;
+    for (const QByteArray &entry : fields.at(marker + 1).split(':'))
+        if (entry.startsWith('/'))
+            paths.append(QFile::decodeName(entry));
+    return paths;
+}
+#endif
+
+bool BlastSearchDialog::findBlastPrograms(BlastPrograms &programs, bool buildingDatabase)
+{
+    auto missingTool = [&]() -> QString
+    {
+        if (buildingDatabase)
+            return programs.makeblastdb.isEmpty() ? "makeblastdb" : "";
+        return programs.missingSearchTool(g_blastSearch->m_blastQueries);
+    };
+
+    QString directory = g_memory->blastDirectory;
+    if (directory.isEmpty() && !missingTool().isEmpty())
+    {
+#ifdef Q_OS_UNIX
+        if (!g_memory->blastShellPath)
+        {
+            g_memory->blastShellPath = shellSearchPath(this);
+            if (!g_memory->blastShellPath)
+                return false;
+        }
+        if (!g_memory->blastShellPath->isEmpty())
+            programs.findMissing(*g_memory->blastShellPath);
+#endif
+        programs.checkStandardLocations();
+    }
+
+    for (;;)
+    {
+        const QString missing = missingTool();
+        if (missing.isEmpty())
+        {
+            g_memory->blastDirectory = directory;
+            return true;
+        }
+
+        QString message = "Bandage could not find " + missing;
+        if (!directory.isEmpty())
+            message += " in " + QDir::toNativeSeparators(directory);
+        QMessageBox warning(QMessageBox::Warning, "BLAST+ not found", message + ".",
+                            QMessageBox::Cancel, this);
+        warning.setTextFormat(Qt::PlainText);
+        warning.setInformativeText("Install NCBI BLAST+ or select its bin folder for this session.");
+        auto *locate = warning.addButton("Locate BLAST+…", QMessageBox::ActionRole);
+        warning.exec();
+        if (warning.clickedButton() != locate)
+            return false;
+
+        directory = QFileDialog::getExistingDirectory(this, "Choose the BLAST+ bin folder", directory);
+        if (directory.isEmpty())
+            return false;
+        programs = BlastPrograms(directory);
+    }
+}
+
 void BlastSearchDialog::buildBlastDatabaseInThread()
 {
     buildBlastDatabase(true);
@@ -398,15 +528,11 @@ void BlastSearchDialog::buildBlastDatabaseInThread()
 
 void BlastSearchDialog::buildBlastDatabase(bool separateThread)
 {
-    setUiStep(BLAST_DB_BUILD_IN_PROGRESS);
-
-    if (!g_blastSearch->findProgram("makeblastdb", &m_makeblastdbCommand))
-    {
-        QMessageBox::warning(this, "Error", "The program makeblastdb was not found.  Please install NCBI BLAST to use this feature.");
-        setUiStep(BLAST_DB_NOT_YET_BUILT);
+    BlastPrograms programs(g_memory->blastDirectory);
+    if (!findBlastPrograms(programs, true))
         return;
-    }
 
+    setUiStep(BLAST_DB_BUILD_IN_PROGRESS);
     QApplication::processEvents();
 
     MyProgressDialog * progress = new MyProgressDialog(this, "Building BLAST database...", separateThread, "Cancel build", "Cancelling build...",
@@ -418,7 +544,7 @@ void BlastSearchDialog::buildBlastDatabase(bool separateThread)
     if (separateThread)
     {
         m_buildBlastDatabaseThread = new QThread;
-        BuildBlastDatabaseWorker * buildBlastDatabaseWorker = new BuildBlastDatabaseWorker(m_makeblastdbCommand);
+        BuildBlastDatabaseWorker * buildBlastDatabaseWorker = new BuildBlastDatabaseWorker(programs.makeblastdb);
         buildBlastDatabaseWorker->moveToThread(m_buildBlastDatabaseThread);
 
         connect(progress, SIGNAL(halt()), this, SLOT(buildBlastDatabaseCancelled()));
@@ -433,7 +559,7 @@ void BlastSearchDialog::buildBlastDatabase(bool separateThread)
     }
     else
     {
-        BuildBlastDatabaseWorker buildBlastDatabaseWorker(m_makeblastdbCommand);
+        BuildBlastDatabaseWorker buildBlastDatabaseWorker(programs.makeblastdb);
         buildBlastDatabaseWorker.buildBlastDatabase();
         progress->close();
         delete progress;
@@ -576,21 +702,11 @@ void BlastSearchDialog::runBlastSearchesInThread()
 
 void BlastSearchDialog::runBlastSearches(bool separateThread)
 {
+    BlastPrograms programs(g_memory->blastDirectory);
+    if (!findBlastPrograms(programs, false))
+        return;
+
     setUiStep(BLAST_SEARCH_IN_PROGRESS);
-
-    if (!g_blastSearch->findProgram("blastn", &m_blastnCommand))
-    {
-        QMessageBox::warning(this, "Error", "The program blastn was not found.  Please install NCBI BLAST to use this feature.");
-        setUiStep(READY_FOR_BLAST_SEARCH);
-        return;
-    }
-    if (!g_blastSearch->findProgram("tblastn", &m_tblastnCommand))
-    {
-        QMessageBox::warning(this, "Error", "The program tblastn was not found.  Please install NCBI BLAST to use this feature.");
-        setUiStep(READY_FOR_BLAST_SEARCH);
-        return;
-    }
-
     clearBlastHits();
 
     MyProgressDialog * progress = new MyProgressDialog(this, "Running BLAST search...", separateThread, "Cancel search", "Cancelling search...",
@@ -601,7 +717,7 @@ void BlastSearchDialog::runBlastSearches(bool separateThread)
     if (separateThread)
     {
         m_blastSearchThread = new QThread;
-        RunBlastSearchWorker * runBlastSearchWorker = new RunBlastSearchWorker(m_blastnCommand, m_tblastnCommand, ui->parametersLineEdit->text().simplified());
+        RunBlastSearchWorker * runBlastSearchWorker = new RunBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text().simplified());
         runBlastSearchWorker->moveToThread(m_blastSearchThread);
 
         connect(progress, SIGNAL(halt()), this, SLOT(runBlastSearchCancelled()));
@@ -616,7 +732,7 @@ void BlastSearchDialog::runBlastSearches(bool separateThread)
     }
     else
     {
-        RunBlastSearchWorker runBlastSearchWorker(m_blastnCommand, m_tblastnCommand, ui->parametersLineEdit->text().simplified());;
+        RunBlastSearchWorker runBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text().simplified());
         runBlastSearchWorker.runBlastSearch();
         progress->close();
         delete progress;

@@ -26,6 +26,7 @@
 #include "../graph/debruijnnode.h"
 #include "../graph/assemblygraph.h"
 #include "blastsearch.h"
+#include "blastprograms.h"
 
 BuildBlastDatabaseWorker::BuildBlastDatabaseWorker(QString makeblastdbCommand) :
     m_makeblastdbCommand(makeblastdbCommand)
@@ -84,22 +85,10 @@ void BuildBlastDatabaseWorker::buildBlastDatabase()
 
     QStringList makeblastdbArguments = { "-in", file.fileName(), "-dbtype", "nucl" };
     QProcess makeblastdb;
-    bool success = BlastSearch::runProgram(&makeblastdb, m_makeblastdbCommand, makeblastdbArguments,
-                                           g_blastSearch->m_cancelBuildBlastDatabase);
-
+    m_error = BlastPrograms::run(makeblastdb, m_makeblastdbCommand, makeblastdbArguments,
+                                 g_blastSearch->m_cancelBuildBlastDatabase);
     if (g_blastSearch->m_cancelBuildBlastDatabase)
         m_error = "Build cancelled.";
-    else if (!success)
-    {
-        m_error = "There was a problem building the BLAST database";
-        QString stdErr = makeblastdb.readAllStandardError();
-        if (stdErr.length() > 0)
-            m_error += ":\n\n" + stdErr;
-        else
-            m_error += ".";
-    }
-    else
-        m_error = "";
 
     if (m_error != "")
         file.remove();

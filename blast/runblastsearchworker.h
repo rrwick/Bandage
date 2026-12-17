@@ -41,7 +41,7 @@ private:
     QString m_blastnCommand;
     QString m_tblastnCommand;
     QString m_parameters;
-    QString runOneBlastSearch(SequenceType sequenceType, bool * success);
+    void runOneBlastSearch(SequenceType sequenceType);
 
 public slots:
     void runBlastSearch();

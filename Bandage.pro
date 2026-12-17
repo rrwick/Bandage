@@ -16,6 +16,7 @@
 # along with Bandage.  If not, see <http://www.gnu.org/licenses/>.
 
 QT       += core gui svg widgets
+win32: LIBS += -ladvapi32
 
 TARGET = Bandage
 TEMPLATE = app
@@ -62,6 +63,7 @@ SOURCES += \
     ui/colourbutton.cpp \
     blast/blastquery.cpp \
     blast/runblastsearchworker.cpp \
+    blast/blastprograms.cpp \
     blast/blastsearch.cpp \
     graph/path.cpp \
     ui/pathspecifydialog.cpp \
@@ -139,6 +141,7 @@ HEADERS  += \
     blast/blasthit.h \
     blast/blastquery.h \
     blast/blastqueries.h \
+    blast/blastprograms.h \
     blast/blastsearch.h \
     ui/blastsearchdialog.h \
     ui/infotextwidget.h \

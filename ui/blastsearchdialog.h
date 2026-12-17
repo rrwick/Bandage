@@ -23,11 +23,11 @@
 #include <QMap>
 #include <QPointer>
 #include <QThread>
-#include <QProcess>
 #include "../program/globals.h"
 
 class DeBruijnNode;
 class BlastQuery;
+struct BlastPrograms;
 class QueryPathsDialog;
 
 namespace Ui {
@@ -45,9 +45,6 @@ public:
 private:
     Ui::BlastSearchDialog *ui;
     QMap<long long, DeBruijnNode*> * m_deBruijnGraphNodes;
-    QString m_makeblastdbCommand;
-    QString m_blastnCommand;
-    QString m_tblastnCommand;
     QPointer<QThread> m_buildBlastDatabaseThread;
     QPointer<QThread> m_blastSearchThread;
     QueryPathsDialog * m_queryPathsDialog;
@@ -56,6 +53,7 @@ private:
     void clearBlastHits();
     void setInfoTexts();
     void loadBlastQueriesFromFastaFile(QString fullFileName);
+    bool findBlastPrograms(BlastPrograms &programs, bool buildingDatabase);
     void buildBlastDatabase(bool separateThread);
     void runBlastSearches(bool separateThread);
     void makeQueryRow(int row);

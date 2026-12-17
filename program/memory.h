@@ -22,6 +22,7 @@
 #include "../program/globals.h"
 #include <QList>
 #include <QStringList>
+#include <optional>
 #include "../graph/querydistance.h"
 
 class Memory
@@ -31,6 +32,9 @@ public:
     void clearGraphSpecificMemory();
 
     QString rememberedPath;
+    //BLAST discovery is shared across graphs for this GUI session only.
+    QString blastDirectory;
+    std::optional<QStringList> blastShellPath;
 
     CommandLineCommand commandLineCommand;
 

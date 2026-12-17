@@ -17,6 +17,7 @@
 
 
 #include "blastsearch.h"
+#include "blastprograms.h"
 #include "../graph/assemblygraph.h"
 #include <QDir>
 #include <QRegularExpression>
@@ -156,87 +157,6 @@ QString BlastSearch::getNodeNameFromString(QString nodeString)
 }
 
 
-#ifdef Q_OS_WIN32
-//On Windows, we use the WHERE command to find a program.
-bool BlastSearch::findProgram(QString programName, QString * command)
-{
-    QProcess find;
-    find.start("WHERE", QStringList(programName));
-    find.waitForFinished();
-    *command = programName;
-    return (find.exitCode() == 0);
-}
-
-#else
-//On Mac/Linux we use the which command to find a program.
-bool BlastSearch::findProgram(QString programName, QString * command)
-{
-    QProcess find;
-
-    //On Mac, it's necessary to adjust the PATH variable in order
-    //for which to work.
-#ifdef Q_OS_MAC
-    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
-    QStringList envlist = env.toStringList();
-
-    //Add some paths to the process environment
-    envlist.replaceInStrings(QRegularExpression("^(?i)PATH=(.*)"), "PATH="
-                                                                   "/usr/bin:"
-                                                                   "/bin:"
-                                                                   "/usr/sbin:"
-                                                                   "/sbin:"
-                                                                   "/opt/local/bin:"
-                                                                   "/usr/local/bin:"
-                                                                   "/opt/homebrew/bin:"
-                                                                   "$HOME/bin:"
-                                                                   "$HOME/.local/bin:"
-                                                                   "$HOME/miniconda3/bin:"
-                                                                   "/usr/local/ncbi/blast/bin:"
-                                                                   "\\1");
-    find.setEnvironment(envlist);
-#endif
-
-    find.start("which", QStringList(programName));
-    find.waitForFinished();
-
-    //On a Mac, we need to use the full path to the program.
-#ifdef Q_OS_MAC
-    *command = QString(find.readAll()).simplified();
-#else
-    *command = programName;
-#endif
-
-    return (find.exitCode() == 0);
-}
-#endif
-
-
-
-//This function runs a BLAST program and waits for it to finish, killing it if
-//the user cancels.  The process must only be used by the thread which created
-//it, so the GUI sets the cancelled flag instead of killing the process itself.
-//It returns whether the program ran successfully.
-bool BlastSearch::runProgram(QProcess * process, QString command, QStringList arguments,
-                             const std::atomic<bool> & cancelled)
-{
-    if (cancelled)
-        return false;
-
-    process->start(command, arguments);
-
-    bool finished = process->waitForFinished(50);
-    while (!finished && process->state() != QProcess::NotRunning)
-    {
-        if (cancelled)
-            process->kill();
-        finished = process->waitForFinished(50);
-    }
-
-    return finished && process->exitCode() == 0;
-}
-
-
-
 void BlastSearch::clearSomeQueries(std::vector<BlastQuery *> queriesToRemove)
 {
     //Remove any hits that are for queries that will be deleted.
@@ -299,6 +219,11 @@ void BlastSearch::emptyTempDirectory()
 }
 
 
+static QString missingProgramError(const QString &name)
+{
+    return "Error: Could not find " + name + ". Install NCBI BLAST+ or add its bin directory to PATH.";
+}
+
 //This function carries out the entire BLAST search procedure automatically, without user input.
 //It returns an error string which is empty if all goes well.
 QString BlastSearch::doAutoBlastSearch()
@@ -308,25 +233,23 @@ QString BlastSearch::doAutoBlastSearch()
 
     cleanUp();
 
-    QString makeblastdbCommand;
-    if (!findProgram("makeblastdb", &makeblastdbCommand))
-        return "Error: The program makeblastdb was not found.  Please install NCBI BLAST to use this feature.";
+    BlastPrograms programs;
+    programs.checkStandardLocations();
+    if (programs.makeblastdb.isEmpty())
+        return missingProgramError("makeblastdb");
 
-    BuildBlastDatabaseWorker buildBlastDatabaseWorker(makeblastdbCommand);
+    BuildBlastDatabaseWorker buildBlastDatabaseWorker(programs.makeblastdb);
     buildBlastDatabaseWorker.buildBlastDatabase();
     if (buildBlastDatabaseWorker.m_error != "")
         return buildBlastDatabaseWorker.m_error;
 
     loadBlastQueriesFromFastaFile(g_settings->blastQueryFilename);
 
-    QString blastnCommand;
-    if (!findProgram("blastn", &blastnCommand))
-        return "Error: The program blastn was not found.  Please install NCBI BLAST to use this feature.";
-    QString tblastnCommand;
-    if (!findProgram("tblastn", &tblastnCommand))
-        return "Error: The program tblastn was not found.  Please install NCBI BLAST to use this feature.";
+    const QString missing = programs.missingSearchTool(m_blastQueries);
+    if (!missing.isEmpty())
+        return missingProgramError(missing);
 
-    RunBlastSearchWorker runBlastSearchWorker(blastnCommand, tblastnCommand, g_settings->blastSearchParameters);
+    RunBlastSearchWorker runBlastSearchWorker(programs.blastn, programs.tblastn, g_settings->blastSearchParameters);
     runBlastSearchWorker.runBlastSearch();
     if (runBlastSearchWorker.m_error != "")
         return runBlastSearchWorker.m_error;

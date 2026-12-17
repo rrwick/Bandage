@@ -55,9 +55,6 @@ public:
     void buildHitsFromBlastOutput();
     void findQueryPaths();
     static QString getNodeNameFromString(QString nodeString);
-    bool findProgram(QString programName, QString * command);
-    static bool runProgram(QProcess * process, QString command, QStringList arguments,
-                           const std::atomic<bool> & cancelled);
     void clearSomeQueries(std::vector<BlastQuery *> queriesToRemove);
     bool createTempDirectory(const QString &parentDirectory);
     QString tempFilePath(const QString &name) const;

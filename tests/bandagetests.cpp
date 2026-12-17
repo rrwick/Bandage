@@ -19,6 +19,7 @@
 #include <QtTest/QtTest>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -31,6 +32,7 @@
 #include "../graph/assemblygraph.h"
 #include "../program/settings.h"
 #include "../blast/blastsearch.h"
+#include "../blast/blastprograms.h"
 #include "../blast/buildblastdatabaseworker.h"
 #include "../blast/runblastsearchworker.h"
 #include "../ui/blastsearchdialog.h"
@@ -62,6 +64,13 @@ private slots:
     void loadCsvData();
     void loadCsvDataTrinity();
     void blastTempDirectory();
+    void blastProgramDiscovery();
+    void blastMissingPrograms();
+#ifdef Q_OS_UNIX
+    void blastShellDiscovery();
+#endif
+    void blastLocateMissingTool();
+    void blastProgramLaunchFailure();
     void blastSearch();
     void blastTableColours();
     void blastFailedSearch();
@@ -497,6 +506,250 @@ void BandageTests::blastTempDirectory()
     QVERIFY(sentinel.exists());
 }
 
+//Use copies of the test executable as stand-ins, including on Windows.
+static QString programPath(const QTemporaryDir &directory, QString name)
+{
+#ifdef Q_OS_WIN
+    name += ".exe";
+#endif
+    return directory.filePath(name);
+}
+
+void BandageTests::blastProgramDiscovery()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+
+    QTemporaryDir first(QDir::tempPath() + "/BLAST  tools-XXXXXX");
+    QTemporaryDir second;
+    QVERIFY(first.isValid() && second.isValid());
+    for (const auto *directory : {&first, &second})
+        for (QString name : {"makeblastdb", "blastn", "tblastn"})
+            QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), programPath(*directory, name)));
+
+    const QByteArray path = qgetenv("PATH");
+    auto restorePath = qScopeGuard([path]() {qputenv("PATH", path);});
+    //Discovery itself works without any system utilities on PATH. Restore
+    //the system entries for launches so Windows can load the Qt DLLs.
+    qputenv("PATH", second.path().toLocal8Bit());
+    QCOMPARE(BlastPrograms().makeblastdb, programPath(second, "makeblastdb"));
+
+    const QStringList paths = {first.path(), second.path(), QString::fromLocal8Bit(path)};
+    qputenv("PATH", paths.join(QDir::listSeparator()).toLocal8Bit());
+
+    const BlastPrograms programs;
+    QCOMPARE(programs.makeblastdb, programPath(first, "makeblastdb"));
+    QCOMPARE(programs.blastn, programPath(first, "blastn"));
+    QCOMPARE(programs.tblastn, programPath(first, "tblastn"));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+    QVERIFY(QFile::exists(programPath(first, "makeblastdb") + ".ran"));
+    QVERIFY(QFile::exists(programPath(first, "blastn") + ".ran"));
+    QVERIFY(!QFile::exists(programPath(first, "tblastn") + ".ran"));
+    QVERIFY(!QFile::exists(programPath(second, "blastn") + ".ran"));
+}
+
+void BandageTests::blastMissingPrograms()
+{
+    createGlobals();
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    //An explicit folder must never fall through to the real installation.
+    const BlastPrograms empty(folder.path());
+    QVERIFY(empty.makeblastdb.isEmpty() && empty.blastn.isEmpty() && empty.tblastn.isEmpty());
+
+    BlastQueries &queries = g_blastSearch->m_blastQueries;
+    queries.addQuery(new BlastQuery("protein", "PEPTIDE"));
+    QCOMPARE(empty.missingSearchTool(queries), QString("tblastn"));
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), programPath(folder, "tblastn")));
+    const BlastPrograms proteinOnly(folder.path());
+    QCOMPARE(proteinOnly.missingSearchTool(queries), QString());
+    queries.addQuery(new BlastQuery("nucleotide", "ACGT"));
+    QCOMPARE(proteinOnly.missingSearchTool(queries), QString("blastn"));
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), programPath(folder, "blastn")));
+    QCOMPARE(BlastPrograms(folder.path()).missingSearchTool(queries), QString());
+}
+
+#ifdef Q_OS_UNIX
+void BandageTests::blastShellDiscovery()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QTemporaryDir tools(QDir::tempPath() + "/shell  tools-XXXXXX");
+    QVERIFY(tools.isValid());
+    for (QString name : {"makeblastdb", "blastn"})
+        QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), tools.filePath(name)));
+
+    //Simulate a shell that prints a greeting and configures a custom PATH.
+    //Run the actual command sent to it, without sourcing any real profiles.
+    QFile shell(tools.filePath("shell"));
+    QVERIFY(shell.open(QFile::WriteOnly));
+    shell.write(R"(#!/bin/sh
+[ "$1" = "-ilc" ] || exit 1
+echo welcome
+echo started >> "$0.log"
+export PATH="./relative:${0%/*}:/usr/bin"
+exec /bin/sh -c "$2"
+)");
+    shell.close();
+    QVERIFY(shell.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+    const QByteArray oldShell = qgetenv("SHELL");
+    const QByteArray oldPath = qgetenv("PATH");
+    auto restoreEnvironment = qScopeGuard([&]()
+    {
+        if (oldShell.isNull())
+            qunsetenv("SHELL");
+        else
+            qputenv("SHELL", oldShell);
+        qputenv("PATH", oldPath);
+    });
+    qputenv("SHELL", QFile::encodeName(shell.fileName()));
+    qputenv("PATH", QFile::encodeName(tools.path()));
+
+    BlastSearchDialog dialog;
+    auto *build = dialog.findChild<QPushButton *>("buildBlastDatabaseButton");
+    QVERIFY(build);
+    build->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!dialog.findChild<MyProgressDialog *>(), 10000);
+    QVERIFY(!g_memory->blastShellPath.has_value());
+    QVERIFY(QFile::exists(tools.filePath("makeblastdb.ran")));
+
+    g_blastSearch->cleanUp();
+    QVERIFY(QFile::remove(tools.filePath("makeblastdb.ran")));
+    qputenv("PATH", "/nonexistent");
+    QTimer dismiss;
+    connect(&dismiss, &QTimer::timeout, this, []()
+    {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+            box->reject();
+    });
+    dismiss.start(10);
+
+    //Cancelling a slow shell must stop the operation and allow another try.
+    QFile slow(tools.filePath("slow"));
+    QVERIFY(slow.open(QFile::WriteOnly));
+    slow.write("#!/bin/sh\nexec /bin/sleep 15\n");
+    slow.close();
+    QVERIFY(slow.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+    qputenv("SHELL", QFile::encodeName(slow.fileName()));
+    {
+        BlastSearchDialog cancelled;
+        QTimer::singleShot(300, &cancelled, [&]()
+        {
+            if (auto *progress = cancelled.findChild<MyProgressDialog *>())
+                QTest::keyClick(progress, Qt::Key_Escape);
+        });
+        cancelled.findChild<QPushButton *>("buildBlastDatabaseButton")->click();
+        QVERIFY(!g_memory->blastShellPath.has_value());
+        QVERIFY(!QFile::exists(g_blastSearch->tempFilePath("all_nodes.fasta")));
+    }
+
+    //Now only the shell knows about the tools. Build and search must
+    //share a single lookup, without changing the application's own PATH.
+    qputenv("SHELL", QFile::encodeName(shell.fileName()));
+    BlastSearchDialog automatic(nullptr, testDirectory + "test_query_paths.fasta");
+    QVERIFY(g_memory->blastShellPath.has_value());
+    QCOMPARE(*g_memory->blastShellPath, QStringList({tools.path(), "/usr/bin"}));
+    QCOMPARE(qgetenv("PATH"), QByteArray("/nonexistent"));
+    QVERIFY(QFile::exists(tools.filePath("makeblastdb.ran")));
+    QVERIFY(QFile::exists(tools.filePath("blastn.ran")));
+    QFile log(shell.fileName() + ".log");
+    QVERIFY(log.open(QIODevice::ReadOnly));
+    QCOMPARE(log.readAll(), QByteArray("started\n"));
+}
+#endif
+
+void BandageTests::blastLocateMissingTool()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+
+    //A previously selected folder no longer contains blastn. The CLI must
+    //ignore that choice, giving us real results to preserve on cancellation.
+    QTemporaryDir missing, replacement;
+    QVERIFY(missing.isValid() && replacement.isValid());
+    g_memory->blastDirectory = missing.path();
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+    const int hits = g_blastSearch->m_allHits.size();
+    QVERIFY(hits > 0);
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), programPath(replacement, "blastn")));
+
+    BlastSearchDialog dialog;
+    auto *run = dialog.findChild<QPushButton *>("runBlastSearchButton");
+    QVERIFY(run && run->isEnabled());
+    QString warning;
+    bool locate = false;
+    bool choosing = false;
+    QTimer respond;
+    connect(&respond, &QTimer::timeout, this, [&]()
+    {
+        auto *modal = QApplication::activeModalWidget();
+        if (auto *box = qobject_cast<QMessageBox *>(modal))
+        {
+            if (box->text().contains("blastn"))
+                warning = box->text();
+            for (auto *button : box->buttons())
+            {
+                if (locate && button->text().contains("Locate BLAST+"))
+                {
+                    locate = false;
+                    button->click();
+                    return;
+                }
+            }
+            box->reject();
+        }
+        else if (auto *picker = qobject_cast<QFileDialog *>(modal))
+        {
+            if (choosing)
+                return;
+            choosing = true;
+            picker->setDirectory(replacement.path());
+            QTimer::singleShot(100, picker, [picker]() { QMetaObject::invokeMethod(picker, "accept"); });
+            QTimer::singleShot(3000, picker, &QDialog::reject);
+        }
+    });
+    respond.start(10);
+
+    run->click();
+    QVERIFY(warning.contains(QDir::toNativeSeparators(missing.path())));
+    QCOMPARE(g_memory->blastDirectory, missing.path());
+    QCOMPARE(g_blastSearch->m_allHits.size(), hits);
+    auto *table = dialog.findChild<QTableWidget *>("blastHitsTableWidget");
+    QVERIFY(table && table->isEnabled());
+    QVERIFY(run->isEnabled());
+
+    //Only blastn is required for the loaded queries.
+    locate = true;
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 10000);
+    QVERIFY(QFile::exists(programPath(replacement, "blastn") + ".ran"));
+    g_memory->clearGraphSpecificMemory();
+    QCOMPARE(g_memory->blastDirectory, replacement.path());
+}
+
+void BandageTests::blastProgramLaunchFailure()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QString path = programPath(folder, "makeblastdb");
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), path));
+    const BlastPrograms programs(folder.path());
+    QCOMPARE(programs.makeblastdb, path);
+    QVERIFY(QFile::remove(path));
+    QProcess process;
+    const std::atomic<bool> cancelled{false};
+    const QString message = BlastPrograms::run(process, programs.makeblastdb, {}, cancelled);
+    QVERIFY2(message.contains("Could not start"), qPrintable(message));
+    QVERIFY(message.contains(QDir::toNativeSeparators(path)));
+}
+
 void BandageTests::blastSearch()
 {
     createGlobals();
@@ -640,7 +893,7 @@ void BandageTests::blastFailedSearch()
     parameters->setText("-not_a_blast_option");
     run->click();
     QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
-    QVERIFY2(errorMessage.startsWith("There was a problem running the BLAST search"), qPrintable(errorMessage));
+    QVERIFY2(errorMessage.contains("blastn") && errorMessage.contains("exited with code"), qPrintable(errorMessage));
 
     QCOMPARE(g_blastSearch->m_allHits.size(), 0);
     QCOMPARE(hits->rowCount(), 0);
@@ -699,28 +952,25 @@ void BandageTests::blastCancelledBeforeStart()
     QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
     g_blastSearch->clearBlastHits();
 
-    QString makeblastdb, blastn, tblastn;
-    QVERIFY(g_blastSearch->findProgram("makeblastdb", &makeblastdb));
-    QVERIFY(g_blastSearch->findProgram("blastn", &blastn));
-    QVERIFY(g_blastSearch->findProgram("tblastn", &tblastn));
-
-    BuildBlastDatabaseWorker cancelledBuild(makeblastdb);
+    BlastPrograms programs;
+    programs.checkStandardLocations();
+    BuildBlastDatabaseWorker cancelledBuild(programs.makeblastdb);
     g_blastSearch->m_cancelBuildBlastDatabase = true;
     cancelledBuild.buildBlastDatabase();
     QCOMPARE(cancelledBuild.m_error, QString("Build cancelled."));
     QVERIFY(!QFile::exists(g_blastSearch->tempFilePath("all_nodes.fasta")));
 
-    RunBlastSearchWorker cancelledSearch(blastn, tblastn, "");
+    RunBlastSearchWorker cancelledSearch(programs.blastn, programs.tblastn, "");
     g_blastSearch->m_cancelRunBlastSearch = true;
     cancelledSearch.runBlastSearch();
     QCOMPARE(cancelledSearch.m_error, QString("BLAST search cancelled."));
     QVERIFY(g_blastSearch->m_allHits.isEmpty());
 
     //Cancelling should not affect the next build or search.
-    BuildBlastDatabaseWorker build(makeblastdb);
+    BuildBlastDatabaseWorker build(programs.makeblastdb);
     build.buildBlastDatabase();
     QCOMPARE(build.m_error, QString());
-    RunBlastSearchWorker search(blastn, tblastn, "");
+    RunBlastSearchWorker search(programs.blastn, programs.tblastn, "");
     search.runBlastSearch();
     QCOMPARE(search.m_error, QString());
     QVERIFY(!g_blastSearch->m_allHits.isEmpty());
@@ -747,7 +997,6 @@ void BandageTests::blastCancelledWhileRunning()
                 file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     };
     const QByteArray directory = QFile::encodeName(programs.path());
-    QVERIFY(addProgram("which", "echo '" + directory + "'/\"$1\""));
     for (QString name : {"makeblastdb", "blastn", "tblastn"})
         QVERIFY(addProgram(name, "touch '" + directory + "/started'\nexec sleep 60"));
 
@@ -2250,5 +2499,21 @@ bool BandageTests::doCircularSequencesMatch(QByteArray s1, QByteArray s2)
 
 
 
-QTEST_MAIN(BandageTests)
+int main(int argc, char *argv[])
+{
+    //Copies named after the BLAST tools report their location when invoked.
+    if (argc > 1 && (qstrcmp(argv[1], "-in") == 0 || qstrcmp(argv[1], "-query") == 0))
+    {
+        QCoreApplication app(argc, argv);
+        QFile marker(app.applicationFilePath() + ".ran");
+        return marker.open(QIODevice::WriteOnly) ? 0 : 1;
+    }
+
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication app(argc, argv);
+    app.setAttribute(Qt::AA_Use96Dpi);
+    BandageTests tests;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "bandagetests.moc"
