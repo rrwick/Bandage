@@ -19,6 +19,7 @@
 #include "myprogressdialog.h"
 #include "ui_myprogressdialog.h"
 #include "../program/globals.h"
+#include <QWindow>
 
 MyProgressDialog::MyProgressDialog(QWidget * parent, QString message, bool showCancelButton,
                                    QString cancelButtonText, QString cancelMessage, QString cancelInfoText) :
@@ -45,6 +46,15 @@ MyProgressDialog::MyProgressDialog(QWidget * parent, QString message, bool showC
     ui->cancelInfoText->setInfoText(cancelInfoText);
 
     connect(ui->cancelButton, SIGNAL(clicked()), this, SLOT(cancel()));
+
+    //Newer versions of Qt don't use tool windows (like the BLAST search dialog)
+    //as the parent of other dialogs' native windows. On a Mac, that puts this
+    //dialog underneath the tool window, so set the parent explicitly.
+    if (parent != 0 && parent->window()->windowType() == Qt::Tool && parent->window()->windowHandle() != 0)
+    {
+        winId(); //This ensures that windowHandle() exists.
+        windowHandle()->setTransientParent(parent->window()->windowHandle());
+    }
 }
 
 MyProgressDialog::~MyProgressDialog()

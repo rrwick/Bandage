@@ -22,6 +22,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTableWidget>
+#include <QWindow>
 #include <QDebug>
 #include "ogdf/basic/Graph.h"
 #include "ogdf/basic/GraphAttributes.h"
@@ -30,6 +31,7 @@
 #include "../blast/blastsearch.h"
 #include "../ui/blastsearchdialog.h"
 #include "../ui/mygraphicsview.h"
+#include "../ui/myprogressdialog.h"
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
 #include "../graph/debruijnedge.h"
@@ -56,6 +58,7 @@ private slots:
     void blastSearch();
     void blastTableColours();
     void blastFailedSearch();
+    void progressDialogParent();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -636,6 +639,26 @@ void BandageTests::blastFailedSearch()
     QCOMPARE(hits->rowCount(), hitCount);
     QCOMPARE(blastQueries.getQueryPathCount(), pathCount);
     QCOMPARE(shownResults(), resultsBefore);
+}
+
+//Progress dialogs opened from a tool window, such as the BLAST search dialog,
+//should belong to that window so they appear on top of it.
+void BandageTests::progressDialogParent()
+{
+    QWidget mainWindow;
+    mainWindow.show();
+    QDialog toolDialog(&mainWindow);
+    toolDialog.setWindowFlags(toolDialog.windowFlags() | Qt::Tool);
+    toolDialog.show();
+
+    for (QWidget * parent : {static_cast<QWidget *>(&toolDialog), &mainWindow})
+    {
+        MyProgressDialog progress(parent, "Testing...", true);
+        progress.setWindowModality(Qt::WindowModal);
+        progress.show();
+        QVERIFY(progress.windowHandle());
+        QCOMPARE(progress.windowHandle()->transientParent(), parent->windowHandle());
+    }
 }
 
 void BandageTests::blastSearchFilters()
