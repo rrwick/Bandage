@@ -24,9 +24,7 @@
 #include "../graph/assemblygraph.h"
 #include <vector>
 #include "../program/settings.h"
-#include <QPainter>
-#include <QSvgGenerator>
-#include <QDir>
+#include "../program/imagewriter.h"
 #include "../blast/blastsearch.h"
 
 int bandageImage(QStringList arguments)
@@ -65,12 +63,7 @@ int bandageImage(QStringList arguments)
     arguments.pop_front();
 
     QString imageFileExtension = imageSaveFilename.right(4);
-    bool pixelImage;
-    if (imageFileExtension == ".png" || imageFileExtension == ".jpg")
-        pixelImage = true;
-    else if (imageFileExtension == ".svg")
-        pixelImage = false;
-    else
+    if (imageFileExtension != ".png" && imageFileExtension != ".jpg" && imageFileExtension != ".svg")
     {
         outputText("Bandage error: the output filename must end in .png, .jpg or .svg", &err);
         return 1;
@@ -179,43 +172,15 @@ int bandageImage(QStringList arguments)
     else if (height == 0 && width > 0)
         height = width / sceneRectAspectRatio;
 
-    bool success = true;
-    QPainter painter;
-    if (pixelImage)
+    const QString saveError = writeGraphImage(imageSaveFilename, QSize(width, height),
+                                              imageFileExtension == ".svg",
+                                              [&scene](QPainter * painter) { scene.render(painter); });
+    if (!saveError.isEmpty())
     {
-        QImage image(width, height, QImage::Format_ARGB32);
-        image.fill(Qt::white);
-        painter.begin(&image);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setRenderHint(QPainter::TextAntialiasing);
-        scene.render(&painter);
-        success = image.save(imageSaveFilename);
-        painter.end();
+        err << "Bandage error: could not save image to " << imageSaveFilename << ": " << saveError << Qt::endl;
+        return 1;
     }
-    else //SVG
-    {
-        QSvgGenerator generator;
-        generator.setFileName(imageSaveFilename);
-        generator.setSize(QSize(width, height));
-        generator.setViewBox(QRect(0, 0, width, height));
-        painter.begin(&generator);
-        painter.fillRect(0, 0, width, height, Qt::white);
-        painter.setRenderHint(QPainter::Antialiasing);
-        painter.setRenderHint(QPainter::TextAntialiasing);
-        scene.render(&painter);
-        painter.end();
-    }
-
-    int returnCode;
-    if (!success)
-    {
-        out << "There was an error writing the image to file." << Qt::endl;
-        returnCode = 1;
-    }
-    else
-        returnCode = 0;
-
-    return returnCode;
+    return 0;
 }
 
 

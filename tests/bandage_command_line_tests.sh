@@ -104,6 +104,32 @@ image_size narrow.png 50 "" --width 50
 image_size portrait.png 400 500 --width 400 --height 500
 image_size landscape.png 500 400 --width 500 --height 400
 
+# The reason for the failed open varies by platform and locale.
+for extension in png jpg svg; do
+    filename="missing dir/graph.$extension"
+    check 1 "" "*" image test.fastg "$filename"
+    if [[ "$(tr -d '\r' <stderr)" == "Bandage error: could not save image to $filename: "?* ]] &&
+        [[ $(wc -l <stderr) -eq 1 && ! -e "$filename" ]]; then
+        result pass "image reports filename and reason for $extension"
+    else
+        result fail "expected one save error for $filename"
+    fi
+
+    # Force a short write after opening the destination, even on a writable disk.
+    if [[ $OSTYPE == darwin* || $OSTYPE == linux* ]]; then
+        filename="existing.$extension"
+        cp test.csv "$filename"
+        code=0
+        (trap '' XFSZ; ulimit -f 1; "$bandage" image test.fastg "$filename") >stdout 2>stderr || code=$?
+        if [[ $code == 1 && ! -s stdout ]] && grep -Fq "could not save image to $filename" stderr &&
+            cmp -s test.csv "$filename"; then
+            result pass "failed write preserved $filename"
+        else
+            result fail "expected a write error and the original $filename"
+        fi
+    fi
+done
+
 check 0 "*" "" image --help
 if [[ $(normalise stdout) == *"--colors <file>"* ]]; then
     result pass "image help lists --colors"

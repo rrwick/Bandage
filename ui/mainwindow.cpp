@@ -57,7 +57,7 @@
 #include "myprogressdialog.h"
 #include <limits>
 #include <QDesktopServices>
-#include <QSvgGenerator>
+#include "../program/imagewriter.h"
 #include "../graph/path.h"
 #include "pathspecifydialog.h"
 #include "../program/memory.h"
@@ -1133,44 +1133,14 @@ void MainWindow::saveImageCurrentView()
                                                         "PNG (*.png);;JPEG (*.jpg);;SVG (*.svg)",
                                                         &selectedFilter);
 
-    bool pixelImage = true;
-    if (selectedFilter == "PNG (*.png)" || selectedFilter == "JPEG (*.jpg)")
-        pixelImage = true;
-    else if (selectedFilter == "SVG (*.svg)")
-        pixelImage = false;
+    if (fullFileName.isEmpty())
+        return;
 
-    if (fullFileName != "") //User did not hit cancel
-    {
-        m_imageFilter = selectedFilter;
-
-        QPainter painter;
-        if (pixelImage)
-        {
-            QImage image(g_graphicsView->viewport()->rect().size(), QImage::Format_ARGB32);
-            image.fill(Qt::white);
-            painter.begin(&image);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setRenderHint(QPainter::TextAntialiasing);
-            g_graphicsView->render(&painter);
-            image.save(fullFileName);
-            g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
-            painter.end();
-        }
-        else //SVG
-        {
-            QSvgGenerator generator;
-            generator.setFileName(fullFileName);
-            QSize size = g_graphicsView->viewport()->rect().size();
-            generator.setSize(size);
-            generator.setViewBox(QRect(0, 0, size.width(), size.height()));
-            painter.begin(&generator);
-            painter.fillRect(0, 0, size.width(), size.height(), Qt::white);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setRenderHint(QPainter::TextAntialiasing);
-            g_graphicsView->render(&painter);
-            painter.end();
-        }
-    }
+    m_imageFilter = selectedFilter;
+    const QString error = writeGraphImage(fullFileName, g_graphicsView->viewport()->size(),
+                                          selectedFilter == "SVG (*.svg)",
+                                          [](QPainter * painter) { g_graphicsView->render(painter); });
+    imageSaveFinished(fullFileName, error);
 }
 
 void MainWindow::saveImageEntireScene()
@@ -1187,12 +1157,7 @@ void MainWindow::saveImageEntireScene()
                                                         "PNG (*.png);;JPEG (*.jpg);;SVG (*.svg)",
                                                         &selectedFilter);
 
-    bool pixelImage = true;
-    if (selectedFilter == "PNG (*.png)" || selectedFilter == "JPEG (*.jpg)")
-        pixelImage = true;
-    else if (selectedFilter == "SVG (*.svg)")
-        pixelImage = false;
-
+    const bool svg = selectedFilter == "SVG (*.svg)";
     if (fullFileName != "") //User did not hit cancel
     {
         //The positionTextNodeCentre setting must be used for the entire scene
@@ -1206,11 +1171,9 @@ void MainWindow::saveImageEntireScene()
 
         m_imageFilter = selectedFilter;
 
-        QPainter painter;
-        if (pixelImage)
+        const QSize imageSize = g_absoluteZoom * m_scene->sceneRect().size().toSize();
+        if (!svg)
         {
-            QSize imageSize = g_absoluteZoom * m_scene->sceneRect().size().toSize();
-
             if (imageSize.width() > 32767 || imageSize.height() > 32767)
             {
                 QString error = "Images can not be taller or wider than 32767 pixels, but at the "
@@ -1233,39 +1196,28 @@ void MainWindow::saveImageEntireScene()
                 if (response == QMessageBox::No || response == QMessageBox::Cancel)
                     return;
             }
+        }
 
-            QImage image(imageSize, QImage::Format_ARGB32);
-            image.fill(Qt::white);
-            painter.begin(&image);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setRenderHint(QPainter::TextAntialiasing);
-            m_scene->setSceneRectangle();
-            m_scene->render(&painter);
-            image.save(fullFileName);
-            g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
-            painter.end();
-        }
-        else //SVG
+        const QString error = writeGraphImage(fullFileName, imageSize, svg, [this](QPainter * painter)
         {
-            QSvgGenerator generator;
-            generator.setFileName(fullFileName);
-            QSize size = g_absoluteZoom * m_scene->sceneRect().size().toSize();
-            generator.setSize(size);
-            generator.setViewBox(QRect(0, 0, size.width(), size.height()));
-            painter.begin(&generator);
-            painter.fillRect(0, 0, size.width(), size.height(), Qt::white);
-            painter.setRenderHint(QPainter::Antialiasing);
-            painter.setRenderHint(QPainter::TextAntialiasing);
             m_scene->setSceneRectangle();
-            m_scene->render(&painter);
-            painter.end();
-        }
+            m_scene->render(painter);
+        });
 
         g_settings->positionTextNodeCentre = positionTextNodeCentreSettingBefore;
         g_graphicsView->setRotation(rotationBefore);
+        imageSaveFinished(fullFileName, error);
     }
 }
 
+void MainWindow::imageSaveFinished(const QString & filename, const QString & error)
+{
+    if (error.isEmpty())
+        g_memory->rememberedPath = QFileInfo(filename).absolutePath();
+    else
+        QMessageBox::warning(this, "Error saving image",
+                             "Could not save image to " + QDir::toNativeSeparators(filename) + ".\n\n" + error);
+}
 
 
 //This function makes sure that a graph is loaded and drawn so that an image can be saved.

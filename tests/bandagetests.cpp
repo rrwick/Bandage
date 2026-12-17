@@ -67,6 +67,8 @@ private slots:
     void loadCsvLabelsAndColours();
     void csvColourCategories();
     void csvImportFailure();
+    void imageSaveFailure_data();
+    void imageSaveFailure();
     void blastTempDirectory();
     void blastProgramDiscovery();
     void blastMissingPrograms();
@@ -608,6 +610,79 @@ void BandageTests::csvImportFailure()
     QCOMPARE(node->getCsvLine(0), QString("updated"));
     QCOMPARE(message, QString("1 row in the CSV file was skipped because its node name "
                               "did not match any node in the graph."));
+}
+
+void BandageTests::imageSaveFailure_data()
+{
+    QTest::addColumn<QByteArray>("action");
+    QTest::addColumn<QString>("filter");
+    QTest::addColumn<QString>("filename");
+    for (const QByteArray & action : {QByteArray("saveImageCurrentView"), QByteArray("saveImageEntireScene")})
+    {
+        QTest::newRow(action + "-png") << action << QString("PNG (*.png)") << QString("graph.png");
+        QTest::newRow(action + "-jpg") << action << QString("JPEG (*.jpg)") << QString("graph.jpg");
+        QTest::newRow(action + "-svg") << action << QString("SVG (*.svg)") << QString("graph.svg");
+    }
+}
+
+void BandageTests::imageSaveFailure()
+{
+    QFETCH(QByteArray, action);
+    QFETCH(QString, filter);
+    QFETCH(QString, filename);
+    createGlobals();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "test.fastg")));
+    QVERIFY(QMetaObject::invokeMethod(&window, "drawGraph"));
+    QTRY_VERIFY(!g_graphicsView->scene()->items().isEmpty());
+
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    g_memory->rememberedPath = folder.path();
+    const QString path = folder.filePath("missing/" + filename);
+    QStringList warnings;
+    QTimer respond;
+    connect(&respond, &QTimer::timeout, &window, [&]()
+    {
+        auto *modal = QApplication::activeModalWidget();
+        if (auto *picker = qobject_cast<QFileDialog *>(modal))
+        {
+            // Bypass the dialog's own validation to simulate a directory disappearing.
+            picker->selectNameFilter(filter);
+            auto *edit = picker->findChild<QLineEdit *>("fileNameEdit");
+            if (!edit)
+                return picker->reject();
+            edit->setText(QDir::toNativeSeparators(path));
+            picker->QDialog::accept();
+        }
+        else if (auto *box = qobject_cast<QMessageBox *>(modal))
+        {
+            warnings << box->text();
+            box->accept();
+        }
+    });
+    respond.start(10);
+
+    QVERIFY(QMetaObject::invokeMethod(&window, action.constData()));
+    QCOMPARE(warnings.size(), 1);
+    QVERIFY(warnings.first().contains(filename));
+    QCOMPARE(g_memory->rememberedPath, folder.path());
+    QVERIFY(!QFile::exists(path));
+
+    warnings.clear();
+    QVERIFY(QDir(folder.path()).mkdir("missing"));
+    QVERIFY(QMetaObject::invokeMethod(&window, action.constData()));
+    QVERIFY(warnings.isEmpty());
+    QCOMPARE(g_memory->rememberedPath, QFileInfo(path).absolutePath());
+    if (filename.endsWith(".svg"))
+    {
+        QFile svg(path);
+        QVERIFY(svg.open(QIODevice::ReadOnly));
+        QVERIFY(svg.readAll().contains("</svg>"));
+    }
+    else
+        QVERIFY(!QImage(path).isNull());
 }
 
 void BandageTests::blastTempDirectory()

@@ -87,6 +87,7 @@ private:
     bool ensureBlastTempDirectory();
     void setupBlastQueryComboBox();
     bool checkForImageSave();
+    void imageSaveFinished(const QString & filename, const QString & error);
     QString convertGraphFileTypeToString(GraphFileType graphFileType);
     void setSelectedNodesWidgetsVisibility(bool visible);
     void setSelectedEdgesWidgetsVisibility(bool visible);
