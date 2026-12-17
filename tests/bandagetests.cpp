@@ -72,6 +72,7 @@ private slots:
     void blastQueryBoxAfterGraphEdit();
     void blastQueryBoxAfterRename();
     void blastRenameSortedQueries();
+    void blastRenameWithSpaces();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -1020,6 +1021,44 @@ void BandageTests::blastRenameSortedQueries()
             }
         }
     }
+}
+
+//BLAST only reports query names up to the first space, so a renamed query needs
+//its name cleaned, as for loaded queries, or its hits will be lost.
+void BandageTests::blastRenameWithSpaces()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+
+    BlastSearchDialog dialog;
+    auto * queries = dialog.findChild<QTableWidget *>("blastQueriesTableWidget");
+    auto * run = dialog.findChild<QPushButton *>("runBlastSearchButton");
+    QVERIFY(queries && run);
+    auto * item = dynamic_cast<TableWidgetItemName *>(queries->item(0, 2));
+    QVERIFY(item);
+    BlastQuery * query = item->getQuery();
+    const int hitCount = query->hitCount();
+    QVERIFY(hitCount > 0);
+
+    //The third name is the same as the second after cleaning, so nothing should
+    //change.  The last is the same as another query's name after cleaning.
+    const QList<QPair<QString, QString> > names = {{"plain", "plain"}, {"two words", "two_words"},
+                                                   {"two words.", "two_words"}, {"query2.", "query2_2"}};
+    for (const QPair<QString, QString> & name : names)
+    {
+        item->setText(name.first);
+        QCOMPARE(query->getName(), name.second);
+        QCOMPARE(item->text(), name.second);
+    }
+
+    item->setText("two words");
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.findChild<MyProgressDialog *>() == 0, 30000);
+    QCOMPARE(query->getName(), QString("two_words"));
+    QCOMPARE(query->hitCount(), hitCount);
 }
 
 void BandageTests::blastSearchFilters()

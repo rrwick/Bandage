@@ -656,8 +656,13 @@ void BlastSearchDialog::queryCellChanged(int row, int column)
         //The table might be sorted, so get the query from the name's cell, not
         //from the row number.
         TableWidgetItemName * nameItem = dynamic_cast<TableWidgetItemName *>(ui->blastQueriesTableWidget->item(row, column));
-        QString newName = nameItem->text();
         BlastQuery * query = nameItem->getQuery();
+
+        //Clean the name, as is done for loaded queries.  Otherwise, a space in
+        //the name would stop BLAST hits from being matched to the query.
+        QString newName = g_blastSearch->cleanQueryName(nameItem->text());
+        if (newName != nameItem->text())
+            nameItem->setText(newName);
 
         if (newName != query->getName())
         {
