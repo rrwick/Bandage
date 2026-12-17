@@ -1554,7 +1554,7 @@ void MainWindow::blastChanged()
         int blastQueryIndex = ui->blastQueryComboBox->currentIndex();
         if (ui->blastQueryComboBox->count() > 1)
             --blastQueryIndex;
-        if (blastQueryIndex < g_blastSearch->m_blastQueries.getQueryCount())
+        if (blastQueryIndex >= 0 && blastQueryIndex < g_blastSearch->m_blastQueries.getQueryCount())
             queryBefore = g_blastSearch->m_blastQueries.m_queries[blastQueryIndex];
     }
 
@@ -2480,7 +2480,7 @@ void MainWindow::cleanUpAllBlast()
 {
     g_blastSearch->cleanUp();
     g_assemblyGraph->clearAllBlastHitPointers();
-    ui->blastQueryComboBox->clear();
+    setupBlastQueryComboBox();
 
     if (m_blastSearchDialog != 0)
     {

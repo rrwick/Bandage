@@ -18,6 +18,7 @@
 
 #include <QtTest/QtTest>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -30,6 +31,7 @@
 #include "../program/settings.h"
 #include "../blast/blastsearch.h"
 #include "../ui/blastsearchdialog.h"
+#include "../ui/mainwindow.h"
 #include "../ui/mygraphicsview.h"
 #include "../ui/myprogressdialog.h"
 #include "../program/memory.h"
@@ -59,6 +61,7 @@ private slots:
     void blastTableColours();
     void blastFailedSearch();
     void progressDialogParent();
+    void blastQueryBoxAfterGraphEdit();
     void blastSearchFilters();
     void graphScope();
     void commandLineSettings();
@@ -658,6 +661,42 @@ void BandageTests::progressDialogParent()
         progress.show();
         QVERIFY(progress.windowHandle());
         QCOMPARE(progress.windowHandle()->transientParent(), parent->windowHandle());
+    }
+}
+
+//Graph edits clear all BLAST data. The main window's query box should then go
+//back to a disabled "none", as it is before any search, and later searches
+//should fill it again.
+void BandageTests::blastQueryBoxAfterGraphEdit()
+{
+    createGlobals();
+    g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
+
+    MainWindow window;
+    //The window takes ownership of the graphics view, but createGlobals deletes it.
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    auto * queryBox = window.findChild<QComboBox *>("blastQueryComboBox");
+    QVERIFY(queryBox);
+
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "test_query_paths.gfa")));
+    QVERIFY(!g_assemblyGraph->m_deBruijnGraphNodes.isEmpty());
+    QCOMPARE(queryBox->currentText(), QString("none"));
+    QVERIFY(!queryBox->isEnabled());
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+
+    for (int i = 0; i < 2; ++i)
+    {
+        QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
+        QVERIFY(QMetaObject::invokeMethod(&window, "blastChanged"));
+        QCOMPARE(queryBox->currentText(), QString("all"));
+        QCOMPARE(queryBox->count(), g_blastSearch->m_blastQueries.getQueryCount() + 1);
+        QVERIFY(queryBox->isEnabled());
+
+        //Each of the graph editing functions finishes by calling this.
+        QVERIFY(QMetaObject::invokeMethod(&window, "cleanUpAllBlast"));
+        QCOMPARE(queryBox->count(), 1);
+        QCOMPARE(queryBox->currentText(), QString("none"));
+        QVERIFY(!queryBox->isEnabled());
     }
 }
 
