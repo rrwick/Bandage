@@ -261,7 +261,6 @@ int bandageQueryPaths(QStringList arguments)
 
     out << Qt::endl << "Elapsed time: " << getElapsedTime(startTime, QDateTime::currentDateTime()) << Qt::endl;
 
-    deleteBlastTempDirectory();
     return 0;
 }
 

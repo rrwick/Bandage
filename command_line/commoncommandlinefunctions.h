@@ -72,7 +72,6 @@ void getCommonHelp(QStringList * text);
 void getSettingsUsage(QStringList *text);
 
 bool createBlastTempDirectory();
-void deleteBlastTempDirectory();
 
 QString getElapsedTime(QDateTime start, QDateTime end);
 

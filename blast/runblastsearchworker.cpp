@@ -72,13 +72,13 @@ QString RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType, bool 
     QStringList blastCommandArguments = { "-query" };
     if (sequenceType == NUCLEOTIDE) {
         blastCommand = m_blastnCommand;
-        blastCommandArguments << g_blastSearch-> m_tempDirectory + "nucl_queries.fasta";
+        blastCommandArguments << g_blastSearch->tempFilePath("nucl_queries.fasta");
     }
     else {
         blastCommand = m_tblastnCommand;
-        blastCommandArguments << g_blastSearch-> m_tempDirectory + "prot_queries.fasta";
+        blastCommandArguments << g_blastSearch->tempFilePath("prot_queries.fasta");
     }
-    blastCommandArguments << "-db" << (g_blastSearch->m_tempDirectory + "all_nodes.fasta");
+    blastCommandArguments << "-db" << g_blastSearch->tempFilePath("all_nodes.fasta");
     blastCommandArguments << "-outfmt" << "6";
     blastCommandArguments += m_parameters.split(" ", Qt::SkipEmptyParts);
 

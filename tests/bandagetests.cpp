@@ -46,6 +46,7 @@ private slots:
     void graphLocationFunctions();
     void loadCsvData();
     void loadCsvDataTrinity();
+    void blastTempDirectory();
     void blastSearch();
     void blastSearchFilters();
     void graphScope();
@@ -64,7 +65,6 @@ private slots:
 private:
     void createGlobals();
     QString testDirectory;
-    QTemporaryDir blastDirectory{QDir::tempPath() + "/bandage_temp-XXXXXX"};
     DeBruijnEdge * getEdgeFromNodeNames(QString startingNodeName,
                                         QString endingNodeName);
     bool doCircularSequencesMatch(QByteArray s1, QByteArray s2);
@@ -78,7 +78,6 @@ void BandageTests::initTestCase()
     const QString fixture = QFINDTESTDATA("test.fastg");
     QVERIFY2(!fixture.isEmpty(), "Could not locate the tests directory");
     testDirectory = QFileInfo(fixture).absolutePath() + "/";
-    QVERIFY2(blastDirectory.isValid(), qPrintable(blastDirectory.errorString()));
 }
 
 void BandageTests::loadFastg()
@@ -436,12 +435,44 @@ void BandageTests::loadCsvDataTrinity()
     QCOMPARE(node3940Plus->getCsvLine(0), QString("3940PLUS"));
 }
 
+void BandageTests::blastTempDirectory()
+{
+    QTemporaryDir parent;
+    QVERIFY(parent.isValid());
+    QFile sentinel(parent.filePath("keep.txt"));
+    QVERIFY(sentinel.open(QIODevice::WriteOnly));
+    sentinel.close();
+
+    QString directory;
+    {
+        BlastSearch search;
+        // A regular file cannot be used as the parent directory.
+        QVERIFY(!search.createTempDirectory(sentinel.fileName()));
+        QVERIFY(search.tempFilePath("all_nodes.fasta").isEmpty());
+        search.cleanUp();
+        QVERIFY(sentinel.exists());
+
+        QVERIFY(search.createTempDirectory(parent.path()));
+        QFile file(search.tempFilePath("all_nodes.fasta"));
+        directory = QFileInfo(file).absolutePath();
+        QCOMPARE(QFileInfo(directory).absolutePath(), parent.path());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        search.cleanUp();
+        QVERIFY(!file.exists());
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+    }
+    QVERIFY(!QDir(directory).exists());
+    QVERIFY(sentinel.exists());
+}
+
 void BandageTests::blastSearch()
 {
     createGlobals();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test.fastg"));
     g_settings->blastQueryFilename = testDirectory + "test_queries1.fasta";
-    g_blastSearch->m_blastQueries.createTempQueryFiles();
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
 
     QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
 
@@ -485,7 +516,7 @@ void BandageTests::blastSearchFilters()
     createGlobals();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test.fastg"));
     g_settings->blastQueryFilename = testDirectory + "test_queries2.fasta";
-    g_blastSearch->m_blastQueries.createTempQueryFiles();
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
 
     //First do the search with no filters
     QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
@@ -647,7 +678,7 @@ void BandageTests::graphScope()
     drawnNodes = g_assemblyGraph->getDrawnNodeCount();
     QCOMPARE(drawnNodes, 42);
 
-    g_blastSearch->m_blastQueries.createTempQueryFiles();
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
 
     g_settings->blastQueryFilename = testDirectory + "test_queries1.fasta";
     QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
@@ -1315,7 +1346,7 @@ void BandageTests::blastQueryPaths()
     g_settings->blastQueryFilename = testDirectory + "test_query_paths.fasta";
     defaultSettings.blastQueryFilename = testDirectory + "test_query_paths.fasta";
 
-    g_blastSearch->m_blastQueries.createTempQueryFiles();
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
 
     //Now filter by e-value to get only strong hits and do the BLAST search.
     g_settings->blastEValueFilter.on = true;
@@ -1512,7 +1543,6 @@ void BandageTests::createGlobals()
     g_settings.reset(new Settings());
     g_memory.reset(new Memory());
     g_blastSearch.reset(new BlastSearch());
-    g_blastSearch->m_tempDirectory = blastDirectory.path() + "/";
     g_assemblyGraph.reset(new AssemblyGraph());
     delete g_graphicsView;
     g_graphicsView = new MyGraphicsView();

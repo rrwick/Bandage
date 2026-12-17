@@ -28,16 +28,6 @@
 #include "../program/memory.h"
 #include <math.h>
 
-BlastSearch::BlastSearch() :
-    m_blastQueries(), m_tempDirectory("bandage_temp/")
-{
-}
-
-BlastSearch::~BlastSearch()
-{
-    cleanUp();
-}
-
 void BlastSearch::clearBlastHits()
 {
     m_allHits.clear();
@@ -239,16 +229,42 @@ void BlastSearch::clearSomeQueries(std::vector<BlastQuery *> queriesToRemove)
 
 
 
+bool BlastSearch::createTempDirectory(const QString &parentDirectory)
+{
+    if (m_tempDirectory)
+        return true;
+
+    const QString pattern = QDir(parentDirectory).absoluteFilePath("bandage_temp-XXXXXX");
+    m_tempDirectory.reset(new QTemporaryDir(pattern));
+    if (!m_tempDirectory->isValid())
+    {
+        m_tempDirectory.reset();
+        return false;
+    }
+
+    m_blastQueries.createTempQueryFiles(*m_tempDirectory);
+    return true;
+}
+
+QString BlastSearch::tempFilePath(const QString &name) const
+{
+    if (!m_tempDirectory)
+        return QString();
+
+    // Keep command-line BLAST arguments relative, even when the working
+    // directory contains spaces. Cleanup always uses the absolute path.
+    const QString path = m_tempDirectory->filePath(name);
+    if (QFileInfo(m_tempDirectory->path()).absolutePath() == QDir::currentPath())
+        return QDir::current().relativeFilePath(path);
+    return path;
+}
+
 void BlastSearch::emptyTempDirectory()
 {
-    //Safety checks
-    if (g_blastSearch->m_tempDirectory == "")
-        return;
-    if (!g_blastSearch->m_tempDirectory.contains("bandage_temp"))
+    if (!m_tempDirectory)
         return;
 
-    QDir tempDirectory(m_tempDirectory);
-    tempDirectory.setNameFilters(QStringList() << "*.*");
+    QDir tempDirectory(m_tempDirectory->path());
     tempDirectory.setFilter(QDir::Files);
     foreach(QString dirFile, tempDirectory.entryList())
         tempDirectory.remove(dirFile);
@@ -259,6 +275,9 @@ void BlastSearch::emptyTempDirectory()
 //It returns an error string which is empty if all goes well.
 QString BlastSearch::doAutoBlastSearch()
 {
+    if (!m_tempDirectory)
+        return "Error creating temporary directory for BLAST files";
+
     cleanUp();
 
     QString makeblastdbCommand;

@@ -215,9 +215,6 @@ int bandageImage(QStringList arguments)
     else
         returnCode = 0;
 
-    if (blastUsed)
-        deleteBlastTempDirectory();
-
     return returnCode;
 }
 

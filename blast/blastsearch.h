@@ -24,7 +24,9 @@
 #include <vector>
 #include <QString>
 #include <QList>
+#include <QScopedPointer>
 #include <QSharedPointer>
+#include <QTemporaryDir>
 #include "../program/scinot.h"
 
 //This is a class to hold all BLAST search related stuff.
@@ -33,17 +35,16 @@
 
 class BlastSearch
 {
-public:
-    BlastSearch();
-    ~BlastSearch();
+    // Keep the directory alive until the query files have been closed and removed.
+    QScopedPointer<QTemporaryDir> m_tempDirectory;
 
+public:
     BlastQueries m_blastQueries;
     QString m_blastOutput;
     bool m_cancelBuildBlastDatabase;
     bool m_cancelRunBlastSearch;
     QProcess * m_makeblastdb;
     QProcess * m_blast;
-    QString m_tempDirectory;
     QList< QSharedPointer<BlastHit> > m_allHits;
 
     void clearBlastHits();
@@ -53,6 +54,8 @@ public:
     static QString getNodeNameFromString(QString nodeString);
     bool findProgram(QString programName, QString * command);
     void clearSomeQueries(std::vector<BlastQuery *> queriesToRemove);
+    bool createTempDirectory(const QString &parentDirectory);
+    QString tempFilePath(const QString &name) const;
     void emptyTempDirectory();
     QString doAutoBlastSearch();
     int loadBlastQueriesFromFastaFile(QString fullFileName);

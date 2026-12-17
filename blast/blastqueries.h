@@ -24,6 +24,7 @@
 #include <QFile>
 #include "../program/globals.h"
 #include <QSharedPointer>
+#include <QTemporaryDir>
 
 //This class manages all BLAST queries. It holds BlastQuery
 //objects itself, and it creates/modifies/deletes the temp
@@ -42,7 +43,7 @@ public:
 
     BlastQuery * getQueryFromName(QString queryName);
 
-    void createTempQueryFiles();
+    void createTempQueryFiles(const QTemporaryDir &directory);
     void addQuery(BlastQuery * newQuery);
     QString renameQuery(BlastQuery * newQuery, QString newName);
     void clearAllQueries();

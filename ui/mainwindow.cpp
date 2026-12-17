@@ -79,18 +79,6 @@ MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
 
     srand(time(NULL));
 
-    //Make a temp directory to hold the BLAST files.
-    //Since Bandage is running in GUI mode, we make it in the system's
-    //temp area - out of the way for the user.
-    g_blastSearch->m_tempDirectory = QDir::tempPath() + "/bandage_temp-" + QString::number(QApplication::applicationPid()) + "/";
-    if (!QDir().mkdir(g_blastSearch->m_tempDirectory))
-    {
-        QMessageBox::warning(this, "Error", "A temporary directory could not be created.  BLAST search functionality will not be available");
-        return;
-    }
-    else
-        g_blastSearch->m_blastQueries.createTempQueryFiles();
-
     m_previousZoomSpinBoxValue = ui->zoomSpinBox->value();
     ui->zoomSpinBox->setMinimum(g_settings->minZoom * 100.0);
     ui->zoomSpinBox->setMaximum(g_settings->maxZoom * 100.0);
@@ -211,7 +199,7 @@ void MainWindow::afterMainWindowShow()
         loadGraph(m_fileToLoadOnStartup);
 
     //If a BLAST query filename is present, do the BLAST search now automatically.
-    if (g_settings->blastQueryFilename != "")
+    if (g_settings->blastQueryFilename != "" && ensureBlastTempDirectory())
     {
         BlastSearchDialog blastSearchDialog(this, g_settings->blastQueryFilename);
         setupBlastQueryComboBox();
@@ -230,11 +218,6 @@ MainWindow::~MainWindow()
     cleanUp();
     delete m_graphicsViewZoom;
     delete ui;
-
-    if (g_blastSearch->m_tempDirectory != "" &&
-            QDir(g_blastSearch->m_tempDirectory).exists() &&
-            QDir(g_blastSearch->m_tempDirectory).dirName().contains("bandage_temp"))
-        QDir(g_blastSearch->m_tempDirectory).removeRecursively();
 }
 
 
@@ -1529,11 +1512,23 @@ void MainWindow::openAboutDialog()
 }
 
 
+bool MainWindow::ensureBlastTempDirectory()
+{
+    if (g_blastSearch->createTempDirectory(QDir::tempPath()))
+        return true;
+
+    QMessageBox::warning(this, "Error", "A temporary directory could not be created.  BLAST search functionality will not be available");
+    return false;
+}
+
 void MainWindow::openBlastSearchDialog()
 {
     //If a BLAST search dialog does not current exist, make it.
     if (m_blastSearchDialog == 0)
     {
+        if (!ensureBlastTempDirectory())
+            return;
+
         m_blastSearchDialog = new BlastSearchDialog(this);
         connect(m_blastSearchDialog, SIGNAL(blastChanged()), this, SLOT(blastChanged()));
         connect(m_blastSearchDialog, SIGNAL(queryPathSelectionChanged()), g_graphicsView->viewport(), SLOT(update()));

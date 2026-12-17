@@ -63,6 +63,18 @@ expect_error() {
     check 1 "" "Bandage error: $message" "$@"
 }
 
+# Recreate the sentinel for each command so one failure cannot mask another.
+check_preserves_files() {
+    mkdir -p bandage_temp
+    cp test.csv bandage_temp/keep.csv
+    check "$@"
+    if cmp -s test.csv bandage_temp/keep.csv; then
+        result pass "$4 preserved bandage_temp/keep.csv"
+    else
+        result fail "$4 changed or removed bandage_temp/keep.csv"
+    fi
+}
+
 # Each invocation writes to a new file. An empty dimension can vary by layout.
 image_size() {
     local filename=$1 width=$2 height=$3 size
@@ -93,8 +105,8 @@ image_size portrait.png 400 500 --width 400 --height 500
 image_size landscape.png 500 400 --width 500 --height 400
 
 # Check tab separators and column order as well as values. Reload a reduced graph.
-check 0 $'test.fastg\t44\t59\t77\t77\t214441\t211053\t0\t0%\t1\t214441\t0\t35628\t78\t128\t356\t2139\t52213\t42.1417\t218160' "" info test.fastg --tsv
-check 0 "" "" reduce test.fastg "reduced graph" --scope aroundnodes --nodes 1 --distance 0
+check_preserves_files 0 $'test.fastg\t44\t59\t77\t77\t214441\t211053\t0\t0%\t1\t214441\t0\t35628\t78\t128\t356\t2139\t52213\t42.1417\t218160' "" info test.fastg --tsv
+check_preserves_files 0 "" "" reduce test.fastg "reduced graph" --scope aroundnodes --nodes 1 --distance 0
 check 0 $'reduced graph.gfa\t1\t0\t0\t0\t6070\t6070\t2\t100%\t1\t6070\t6070\t6070\t6070\t6070\t6070\t6070\t6070\t43.3433\t6070' "" info "reduced graph.gfa" --tsv
 
 expect_error "abc.fastg does not exist" image abc.fastg test.png
@@ -109,7 +121,7 @@ expect_error "--query must be followed by a valid filename" load test.fastg --qu
 # Bandage help tests
 check 0 "*" "*" --help
 check 0 "*" "*" --helpall
-check 0 "*" "*" --version
+check_preserves_files 0 "*" "*" --version
 
 # Bandage incorrect settings tests
 expect_error "Invalid option: --abc" --abc

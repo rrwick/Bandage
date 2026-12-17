@@ -84,6 +84,7 @@ private:
     QString getDefaultImageFileName();
     void setNodeColourSchemeComboBox(NodeColourScheme nodeColourScheme);
     void setGraphScopeComboBox(GraphScope graphScope);
+    bool ensureBlastTempDirectory();
     void setupBlastQueryComboBox();
     bool checkForImageSave();
     QString convertGraphFileTypeToString(GraphFileType graphFileType);

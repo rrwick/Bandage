@@ -20,7 +20,6 @@
 #include "../program/globals.h"
 #include "../program/settings.h"
 #include <QTextStream>
-#include "blastsearch.h"
 #include "../program/memory.h"
 
 BlastQueries::BlastQueries() :
@@ -36,10 +35,10 @@ BlastQueries::~BlastQueries()
 }
 
 
-void BlastQueries::createTempQueryFiles()
+void BlastQueries::createTempQueryFiles(const QTemporaryDir &directory)
 {
-    m_tempNuclFile.reset(new QFile(g_blastSearch->m_tempDirectory + "nucl_queries.fasta"));
-    m_tempProtFile.reset(new QFile(g_blastSearch->m_tempDirectory + "prot_queries.fasta"));
+    m_tempNuclFile.reset(new QFile(directory.filePath("nucl_queries.fasta")));
+    m_tempProtFile.reset(new QFile(directory.filePath("prot_queries.fasta")));
 }
 
 BlastQuery * BlastQueries::getQueryFromName(QString queryName)

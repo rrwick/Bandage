@@ -20,7 +20,6 @@
 #include "../graph/assemblygraph.h"
 #include <QDir>
 #include "../blast/blastsearch.h"
-#include <QApplication>
 #include <QRegularExpression>
 #include "../program/memory.h"
 #include <limits>
@@ -1150,21 +1149,7 @@ bool createBlastTempDirectory()
 {
     //Running from the command line, it makes more sense to put the temp
     //directory in the current directory.
-    g_blastSearch->m_tempDirectory = "bandage_temp-" + QString::number(QApplication::applicationPid()) + "/";
-
-    if (!QDir().mkdir(g_blastSearch->m_tempDirectory))
-        return false;
-
-    g_blastSearch->m_blastQueries.createTempQueryFiles();
-    return true;
-}
-
-void deleteBlastTempDirectory()
-{
-    if (g_blastSearch->m_tempDirectory != "" &&
-            QDir(g_blastSearch->m_tempDirectory).exists() &&
-            QDir(g_blastSearch->m_tempDirectory).dirName().contains("bandage_temp"))
-        QDir(g_blastSearch->m_tempDirectory).removeRecursively();
+    return g_blastSearch->createTempDirectory(QDir::currentPath());
 }
 
 
