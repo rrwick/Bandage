@@ -65,10 +65,9 @@ int bandageInfo(QStringList arguments)
     bool tsv;
     parseInfoOptions(arguments, &tsv);
 
-    bool loadSuccess = g_assemblyGraph->loadGraphFromFile(graphFilename);
-    if (!loadSuccess)
+    if (!g_assemblyGraph->loadGraphFromFile(graphFilename, &error))
     {
-        err << "Bandage error: could not load " << graphFilename << Qt::endl;
+        err << "Bandage error: could not load " << graphFilename << ": " << error << Qt::endl;
         return 1;
     }
 

@@ -21,17 +21,7 @@
 
 #include <vector>
 #include "blastquery.h"
-#include <QFile>
 #include "../program/globals.h"
-#include <QSharedPointer>
-#include <QTemporaryDir>
-
-//This class manages all BLAST queries. It holds BlastQuery
-//objects itself, and it creates/modifies/deletes the temp
-//files which hold the queries for use in BLAST.
-//There are two separate temp files, one for nucleotide
-//queries (for blastn) and one for protein queries (for
-//tblasn).
 
 class BlastQueries
 {
@@ -43,7 +33,7 @@ public:
 
     BlastQuery * getQueryFromName(QString queryName);
 
-    void createTempQueryFiles(const QTemporaryDir &directory);
+    QString writeTempFile(const QString &filename, SequenceType type) const;
     void addQuery(BlastQuery * newQuery);
     QString renameQuery(BlastQuery * newQuery, QString newName);
     void clearAllQueries();
@@ -60,14 +50,6 @@ public:
     std::vector<QColor> m_presetColours;
 
 private:
-    QSharedPointer<QFile> m_tempNuclFile;
-    QSharedPointer<QFile> m_tempProtFile;
-
-    void deleteTempFiles();
-    void updateTempFiles();
-    bool tempNuclFileExists();
-    bool tempProtFileExists();
-    void writeTempFile(QSharedPointer<QFile> file, SequenceType sequenceType);
     QString getUniqueName(QString name);
 
 };

@@ -38,7 +38,8 @@ RunBlastSearchWorker::RunBlastSearchWorker(QString blastnCommand, QString tblast
 
 void RunBlastSearchWorker::runBlastSearch()
 {
-    if (m_error.isEmpty() && g_blastSearch->m_blastQueries.getQueryCount(NUCLEOTIDE) > 0)
+    if (m_error.isEmpty() && !g_blastSearch->m_cancelRunBlastSearch &&
+            g_blastSearch->m_blastQueries.getQueryCount(NUCLEOTIDE) > 0)
         runOneBlastSearch(NUCLEOTIDE);
 
     if (m_error.isEmpty() && !g_blastSearch->m_cancelRunBlastSearch &&
@@ -66,16 +67,14 @@ void RunBlastSearchWorker::runBlastSearch()
 
 void RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType)
 {
-    QString blastCommand;
-    QStringList blastCommandArguments = { "-query" };
-    if (sequenceType == NUCLEOTIDE) {
-        blastCommand = m_blastnCommand;
-        blastCommandArguments << g_blastSearch->tempFilePath("nucl_queries.fasta");
-    }
-    else {
-        blastCommand = m_tblastnCommand;
-        blastCommandArguments << g_blastSearch->tempFilePath("prot_queries.fasta");
-    }
+    const bool nucleotide = sequenceType == NUCLEOTIDE;
+    const QString blastCommand = nucleotide ? m_blastnCommand : m_tblastnCommand;
+    const QString queryFile = g_blastSearch->tempFilePath(nucleotide ? "nucl_queries.fasta" : "prot_queries.fasta");
+    m_error = g_blastSearch->m_blastQueries.writeTempFile(queryFile, sequenceType);
+    if (!m_error.isEmpty() || g_blastSearch->m_cancelRunBlastSearch)
+        return;
+
+    QStringList blastCommandArguments = { "-query", queryFile };
     blastCommandArguments << "-db" << g_blastSearch->tempFilePath("all_nodes.fasta");
     blastCommandArguments << "-outfmt" << "6";
     blastCommandArguments += m_parameters;

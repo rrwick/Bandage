@@ -17,6 +17,7 @@
 
 
 #include "mainwindow.h"
+#include "../program/textfile.h"
 #include "ui_mainwindow.h"
 #include <QFileDialog>
 #include <QLatin1String>
@@ -313,7 +314,13 @@ void MainWindow::loadGraph(QString fullFileName)
 
     if (fullFileName != "") //User did not hit cancel
     {
-        GraphFileType detectedFileType = g_assemblyGraph->getGraphFileTypeFromFile(fullFileName);
+        QString error;
+        GraphFileType detectedFileType = g_assemblyGraph->getGraphFileTypeFromFile(fullFileName, error);
+        if (!error.isEmpty())
+        {
+            QMessageBox::warning(this, "Error loading graph", fullFileName + "\n\n" + error);
+            return;
+        }
 
         GraphFileType selectedFileType = ANY_FILE_TYPE;
         if (selectedFilter == "LastGraph (*LastGraph*)")
@@ -334,7 +341,7 @@ void MainWindow::loadGraph(QString fullFileName)
             //If the user chose any file type but it can't be determined, show an error and quit.
             if (detectedFileType == UNKNOWN_FILE_TYPE)
             {
-                QMessageBox::warning(this, "Graph format not recognised", "Cannot load file. The selected file's format was not recognised as any supported graph type.");
+                QMessageBox::warning(this, "Graph format not recognised", "Could not recognise the graph format of " + fullFileName + ".");
                 return;
             }
 
@@ -369,6 +376,7 @@ void MainWindow::loadGraph2(GraphFileType graphFileType, QString fullFileName)
     ui->selectionSearchNodesLineEdit->clear();
 
     bool customColours = false, customLabels = false;
+    QString loadError;
 
     try
     {
@@ -433,20 +441,23 @@ void MainWindow::loadGraph2(GraphFileType graphFileType, QString fullFileName)
         // to the default of 'Random colours'.
         if (!customColours && ui->coloursComboBox->currentIndex() == 6)
             ui->coloursComboBox->setCurrentIndex(0);
+        return;
     }
-
+    catch (const QString &reason)
+    {
+        loadError = reason;
+    }
     catch (...)
     {
-        QString errorTitle = "Error loading " + convertGraphFileTypeToString(graphFileType);
-        QString errorMessage = "There was an error when attempting to load:\n"
-                               + fullFileName + "\n\n"
-                               "Please verify that this file has the correct format.";
-        QMessageBox::warning(this, errorTitle, errorMessage);
-        resetScene();
-        cleanUp();
-        clearGraphDetails();
-        setUiState(NO_GRAPH_LOADED);
+        loadError = "Please verify that this file has the correct format.";
     }
+
+    QMessageBox::warning(this, "Error loading " + convertGraphFileTypeToString(graphFileType),
+                         fullFileName + "\n\n" + loadError);
+    resetScene();
+    cleanUp();
+    clearGraphDetails();
+    setUiState(NO_GRAPH_LOADED);
 }
 
 
@@ -929,6 +940,15 @@ void MainWindow::copySelectedSequencesToClipboard()
 }
 
 
+static void reportSaveResult(QWidget *parent, const QString &filename, const QString &error)
+{
+    if (error.isEmpty())
+        g_memory->rememberedPath = QFileInfo(filename).absolutePath();
+    else
+        QMessageBox::warning(parent, "Error saving file", error);
+}
+
+
 //This function saves selected sequences to file, with a save file prompt, if
 //any sequences are selected.  If there aren't, then it will prompt the user.
 void MainWindow::saveSelectedSequencesToFileActionTriggered()
@@ -956,14 +976,11 @@ void MainWindow::saveSelectedSequencesToFile()
 
     if (fullFileName != "") //User did not hit cancel
     {
-        QFile file(fullFileName);
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
-        QTextStream out(&file);
-
-        for (size_t i = 0; i < selectedNodes.size(); ++i)
-            out << selectedNodes[i]->getFasta(true);
-
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
+        const QString error = saveTextFile(fullFileName, [&](QTextStream &out) {
+            for (DeBruijnNode *node : selectedNodes)
+                out << node->getFasta(true);
+        });
+        reportSaveResult(this, fullFileName, error);
     }
 }
 
@@ -1022,11 +1039,10 @@ void MainWindow::saveSelectedPathToFile()
 
     if (fullFileName != "") //User did not hit cancel
     {
-        QFile file(fullFileName);
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
-        QTextStream out(&file);
-        out << nodePath.getFasta();
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
+        const QString error = saveTextFile(fullFileName, [&](QTextStream &out) {
+            out << nodePath.getFasta();
+        });
+        reportSaveResult(this, fullFileName, error);
     }
 }
 
@@ -2176,11 +2192,8 @@ void MainWindow::saveEntireGraphToFasta()
     QString defaultFileNameAndPath = g_memory->rememberedPath + "/all_graph_nodes.fasta";
     QString fullFileName = QFileDialog::getSaveFileName(this, "Save entire graph", defaultFileNameAndPath, "FASTA (*.fasta)");
 
-    if (fullFileName != "") //User did not hit cancel
-    {
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
-        g_assemblyGraph->saveEntireGraphToFasta(fullFileName);
-    }
+    if (!fullFileName.isEmpty())
+        reportSaveResult(this, fullFileName, g_assemblyGraph->saveGraphToFasta(fullFileName, false));
 }
 
 void MainWindow::saveEntireGraphToFastaOnlyPositiveNodes()
@@ -2188,11 +2201,8 @@ void MainWindow::saveEntireGraphToFastaOnlyPositiveNodes()
     QString defaultFileNameAndPath = g_memory->rememberedPath + "/all_positive_graph_nodes.fasta";
     QString fullFileName = QFileDialog::getSaveFileName(this, "Save entire graph (only positive nodes)", defaultFileNameAndPath, "FASTA (*.fasta)");
 
-    if (fullFileName != "") //User did not hit cancel
-    {
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
-        g_assemblyGraph->saveEntireGraphToFastaOnlyPositiveNodes(fullFileName);
-    }
+    if (!fullFileName.isEmpty())
+        reportSaveResult(this, fullFileName, g_assemblyGraph->saveGraphToFasta(fullFileName, true));
 }
 
 
@@ -2201,13 +2211,8 @@ void MainWindow::saveEntireGraphToGfa()
     QString defaultFileNameAndPath = g_memory->rememberedPath + "/graph.gfa";
     QString fullFileName = QFileDialog::getSaveFileName(this, "Save entire graph", defaultFileNameAndPath, "GFA (*.gfa)");
 
-    if (fullFileName != "") //User did not hit cancel
-    {
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
-        bool success = g_assemblyGraph->saveEntireGraphToGfa(fullFileName);
-        if (!success)
-            QMessageBox::warning(this, "Error saving file", "Bandage was unable to save the graph file.");
-    }
+    if (!fullFileName.isEmpty())
+        reportSaveResult(this, fullFileName, g_assemblyGraph->saveGraphToGfa(fullFileName));
 }
 
 void MainWindow::saveVisibleGraphToGfa()
@@ -2215,13 +2220,8 @@ void MainWindow::saveVisibleGraphToGfa()
     QString defaultFileNameAndPath = g_memory->rememberedPath + "/graph.gfa";
     QString fullFileName = QFileDialog::getSaveFileName(this, "Save visible graph", defaultFileNameAndPath, "GFA (*.gfa)");
 
-    if (fullFileName != "") //User did not hit cancel
-    {
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
-        bool success = g_assemblyGraph->saveVisibleGraphToGfa(fullFileName);
-        if (!success)
-            QMessageBox::warning(this, "Error saving file", "Bandage was unable to save the graph file.");
-    }
+    if (!fullFileName.isEmpty())
+        reportSaveResult(this, fullFileName, g_assemblyGraph->saveGraphToGfa(fullFileName, true));
 }
 
 

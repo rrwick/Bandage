@@ -154,6 +154,79 @@ printf 'S\tB8go\t*\tLN:i:800\tKC:i:10000\nS\tother\tACGT\tKC:i:12\n' > missing.g
 check 0 "" "" reduce missing.gfa subset --scope aroundnodes --nodes B8go --distance 0
 check 0 $'subset.gfa\t1\t0\t0\t0\t800\t800\t2\t100%\t1\t800\t800\t800\t800\t800\t800\t800\t800\t12.5\t800' "" info subset.gfa --tsv
 
+# A write failure must leave even an in-place reduction intact.
+graph="$fixtures/test_query_paths.gfa"
+queries="$fixtures/test_query_paths.fasta"
+check 1 "" "*" reduce "$graph" "missing dir/out"
+if grep -Fq 'missing dir/out.gfa' stderr; then
+    result pass "reduce reports its output filename"
+else
+    result fail "missing reduce output filename"
+fi
+if [[ $OSTYPE == darwin* || $OSTYPE == linux* ]]; then
+    cp "$graph" inplace.gfa
+    code=0
+    (trap '' XFSZ; ulimit -f 1; "$bandage" reduce inplace.gfa inplace.gfa) >stdout 2>stderr || code=$?
+    if [[ $code == 1 && ! -s stdout ]] && grep -Fq inplace.gfa stderr && cmp -s "$graph" inplace.gfa; then
+        result pass "failed in-place reduce preserved the graph"
+    else
+        result fail "expected a write error and the original graph"
+    fi
+
+    code=0
+    (trap '' XFSZ; ulimit -f 1; "$bandage" querypaths "$graph" "$queries" limited) >stdout 2>stderr || code=$?
+    if [[ $code == 1 && ! -e limited.tsv ]] && grep -Fq 'all_nodes.fasta' stderr; then
+        result pass "failed database input write stopped querypaths"
+    else
+        result fail "expected a database input write error"
+    fi
+fi
+
+# Invalid input is an error. A successful search with no matches is valid.
+: > empty.fa
+no_queries="Could not load queries from empty.fa: No sequences found."
+check 1 "" "$no_queries" image test.fastg empty.svg --query empty.fa
+check 1 "" "$no_queries" reduce test.fastg empty --query empty.fa
+check 1 "*" "$no_queries" querypaths "$graph" empty.fa empty
+check 1 "*" "Bandage error: could not load test.csv: Unrecognised graph format." querypaths test.csv "$queries" bad
+printf '>\n' > invalid.fa
+expect_error "could not load invalid.fa: Incomplete FASTA record." info invalid.fa
+printf '1\t0\t31\t1\nNODE\t1\t4\t1\nACGT\n' > incomplete.LastGraph
+expect_error "could not load incomplete.LastGraph: Incomplete LastGraph node record." info incomplete.LastGraph
+printf '>NODE_1_length_4_cov_1;\nACGT\n>;\n' > invalid.fastg
+expect_error "could not load invalid.fastg: Missing FASTG node name." info invalid.fastg
+printf '\n>short\nACGT\n' > short.fa
+check 0 "*" "" querypaths "$graph" short.fa short
+if [[ $(wc -l <short.tsv) == 1 ]] && grep -Eq 'Total BLAST queries: +1' stdout; then
+    result pass "one valid query with no matches"
+else
+    result fail "expected one query and an empty results table"
+fi
+
+check 1 "*" "*" querypaths "$graph" "$queries" "missing dir/out"
+if grep -Fq 'missing dir/out.tsv' stderr && ! grep -Eq 'Results:|Saving results.*done' stdout; then
+    result pass "querypaths reports failed output"
+else
+    result fail "expected an error instead of a success summary"
+fi
+check 0 "*" "" querypaths "$graph" "$queries" complete --pathfasta --hitsfasta
+if grep -q 'query1_1' complete.tsv && grep -q '^>query1_1' complete_paths.fasta &&
+    grep -q '^>query1_1_1' complete_hits.fasta; then
+    result pass "querypaths saved all three outputs"
+else
+    result fail "incomplete querypaths outputs"
+fi
+# BLAST creates the TSV destination after the initial check. Keep it and
+# roll back both optional files if publication of the table fails.
+check 1 "*" "*" querypaths "$graph" "$queries" late --pathfasta --hitsfasta \
+    --blastp '-export_search_strategy late.tsv'
+if [[ -s late.tsv && ! -e late_paths.fasta && ! -e late_hits.fasta ]] &&
+    ! grep -q 'Sequence ID' late.tsv && grep -Fq late.tsv stderr; then
+    result pass "querypaths preserved a late file and rolled back both FASTAs"
+else
+    result fail "expected no overwrite or partial results"
+fi
+
 # BLAST needs a compatible database path even when Bandage uses a relative name.
 mkdir "work dir"
 cd "work dir"
@@ -170,12 +243,12 @@ check 1 "" "Unmatched double quote in BLAST parameters." reduce test.fastg inval
 
 expect_error "abc.fastg does not exist" image abc.fastg test.png
 expect_error "the output filename must end in .png, .jpg or .svg" image test.fastg test.abc
-expect_error "could not load test.csv" image test.csv invalid.png
-expect_error "--query must be followed by a valid filename" image test.fastg test.png --query abc.fasta
+expect_error "could not load test.csv: Unrecognised graph format." image test.csv invalid.png
+expect_error "--query must be followed by a valid filename. Could not find abc.fasta" image test.fastg test.png --query abc.fasta
 
 # Bandage load tests
 expect_error "abc.fastg does not exist" load abc.fastg
-expect_error "--query must be followed by a valid filename" load test.fastg --query abc.fasta
+expect_error "--query must be followed by a valid filename. Could not find abc.fasta" load test.fastg --query abc.fasta
 
 # Bandage help tests
 check 0 "*" "*" --help

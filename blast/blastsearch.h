@@ -36,12 +36,12 @@
 
 class BlastSearch
 {
-    // Keep the directory alive until the query files have been closed and removed.
     QScopedPointer<QTemporaryDir> m_tempDirectory;
 
 public:
     BlastQueries m_blastQueries;
     QString m_blastOutput;
+    std::atomic<bool> m_databaseReady{false};
 
     //The GUI sets these to ask a worker in another thread to stop.  Creating a
     //new worker clears them.
@@ -61,7 +61,7 @@ public:
     QString tempFilePath(const QString &name) const;
     void emptyTempDirectory();
     QString doAutoBlastSearch();
-    int loadBlastQueriesFromFastaFile(QString fullFileName);
+    QString loadBlastQueriesFromFastaFile(QString fullFileName);
     QString cleanQueryName(QString queryName);
     void blastQueryChanged(QString queryName);
 };

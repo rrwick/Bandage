@@ -77,10 +77,9 @@ int bandageImage(QStringList arguments)
         return 1;
     }
 
-    bool loadSuccess = g_assemblyGraph->loadGraphFromFile(graphFilename);
-    if (!loadSuccess)
+    if (!g_assemblyGraph->loadGraphFromFile(graphFilename, &error))
     {
-        outputText("Bandage error: could not load " + graphFilename, &err);
+        err << "Bandage error: could not load " << graphFilename << ": " << error << Qt::endl;
         return 1;
     }
 

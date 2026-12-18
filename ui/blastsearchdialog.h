@@ -52,7 +52,7 @@ private:
     void setUiStep(BlastUiState blastUiState);
     void clearBlastHits();
     void setInfoTexts();
-    void loadBlastQueriesFromFastaFile(QString fullFileName);
+    bool loadBlastQueriesFromFastaFile(QString fullFileName);
     bool findBlastPrograms(BlastPrograms &programs, bool buildingDatabase);
     void buildBlastDatabase(bool separateThread);
     void runBlastSearches(bool separateThread);

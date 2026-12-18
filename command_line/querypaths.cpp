@@ -21,7 +21,20 @@
 #include "../program/settings.h"
 #include "../graph/assemblygraph.h"
 #include "../blast/blastsearch.h"
+#include "../program/textfile.h"
 #include <QDateTime>
+#include <QFileInfo>
+#include <QTemporaryDir>
+
+struct QueryResultFile
+{
+    explicit QueryResultFile(const QString &path) : filename(path) {}
+
+    QString filename;
+    QFile file;
+    QTextStream out;
+};
+
 
 int bandageQueryPaths(QStringList arguments)
 {
@@ -50,7 +63,7 @@ int bandageQueryPaths(QStringList arguments)
     arguments.pop_front();
     if (!checkIfFileExists(graphFilename))
     {
-        outputText("Bandage error: " + graphFilename, &err);
+        outputText("Bandage error: " + graphFilename + " does not exist.", &err);
         return 1;
     }
 
@@ -58,7 +71,7 @@ int bandageQueryPaths(QStringList arguments)
     arguments.pop_front();
     if (!checkIfFileExists(queriesFilename))
     {
-        outputText("Bandage error: " + queriesFilename, &err);
+        outputText("Bandage error: " + queriesFilename + " does not exist.", &err);
         return 1;
     }
     g_settings->blastQueryFilename = queriesFilename;
@@ -72,9 +85,6 @@ int bandageQueryPaths(QStringList arguments)
     }
 
     QString outputPrefix = arguments.at(0);
-    QString tableFilename = outputPrefix + ".tsv";
-    QString pathFastaFilename = outputPrefix + "_paths.fasta";
-    QString hitsFastaFilename = outputPrefix + "_hits.fasta";
     arguments.pop_front();
 
     QString error = checkForInvalidQueryPathsOptions(arguments);
@@ -88,33 +98,43 @@ int bandageQueryPaths(QStringList arguments)
     bool hitsFasta = false;
     parseQueryPathsOptions(arguments, &pathFasta, &hitsFasta);
 
-    //Check to make sure the output files don't already exist.
-    QFile tableFile(tableFilename);
-    QFile pathsFile(pathFastaFilename);
-    QFile hitsFile(hitsFastaFilename);
-    if (tableFile.exists())
+    // Stage ordinary files on the destination filesystem so they inherit
+    // normal output permissions and can be renamed without copying.
+    QTemporaryDir staging(QFileInfo(outputPrefix + ".tsv").absolutePath() + "/.bandage-XXXXXX");
+    if (!staging.isValid())
     {
-        outputText("Bandage error: " + tableFilename + " already exists.", &err);
+        err << "Bandage error: Could not save " << outputPrefix << ".tsv: " << staging.errorString() << Qt::endl;
         return 1;
     }
-    if (pathFasta && pathsFile.exists())
+
+    QueryResultFile table(outputPrefix + ".tsv");
+    QueryResultFile paths(outputPrefix + "_paths.fasta");
+    QueryResultFile hits(outputPrefix + "_hits.fasta");
+    QList<QueryResultFile *> outputs;
+    if (pathFasta)
+        outputs << &paths;
+    if (hitsFasta)
+        outputs << &hits;
+    outputs << &table; // Publish the table last, after the files it references.
+
+    for (auto *output : outputs)
     {
-        outputText("Bandage error: " + pathFastaFilename + " already exists.", &err);
-        return 1;
-    }
-    if (hitsFasta && hitsFile.exists())
-    {
-        outputText("Bandage error: " + hitsFastaFilename + " already exists.", &err);
-        return 1;
+        if (QFile::exists(output->filename))
+        {
+            outputText("Bandage error: " + output->filename + " already exists.", &err);
+            return 1;
+        }
     }
 
     QDateTime startTime = QDateTime::currentDateTime();
 
     out << Qt::endl << "(" << QDateTime::currentDateTime().toString("dd MMM yyyy hh:mm:ss") << ") Loading graph...        " << Qt::flush;
 
-    bool loadSuccess = g_assemblyGraph->loadGraphFromFile(graphFilename);
-    if (!loadSuccess)
+    if (!g_assemblyGraph->loadGraphFromFile(graphFilename, &error))
+    {
+        err << "Bandage error: could not load " << graphFilename << ": " << error << Qt::endl;
         return 1;
+    }
     out << "done" << Qt::endl;
 
     out << "(" << QDateTime::currentDateTime().toString("dd MMM yyyy hh:mm:ss") << ") Running BLAST search... " << Qt::flush;
@@ -127,9 +147,17 @@ int bandageQueryPaths(QStringList arguments)
     out << "done" << Qt::endl;
     out << "(" << QDateTime::currentDateTime().toString("dd MMM yyyy hh:mm:ss") << ") Saving results...       " << Qt::flush;
 
-    //Create the table file.
-    tableFile.open(QIODevice::WriteOnly | QIODevice::Text);
-    QTextStream tableOut(&tableFile);
+    for (auto *output : outputs)
+    {
+        output->file.setFileName(staging.filePath(QFileInfo(output->filename).fileName()));
+        if (!output->file.open(QIODevice::WriteOnly | QIODevice::Text))
+        {
+            err << "Bandage error: " << textSaveError(output->filename, output->file) << Qt::endl;
+            return 1;
+        }
+        output->out.setDevice(&output->file);
+    }
+    QTextStream &tableOut = table.out;
 
     //Write the TSV header line.
     tableOut << "Query\t"
@@ -151,16 +179,6 @@ int bandageQueryPaths(QStringList arguments)
         tableOut << "Sequence ID\n";
     else
         tableOut << "Sequence\n";
-
-    //If a path sequence FASTA file is used, these will store the sequences
-    //that will go there.
-    QList<QString> pathSequenceIDs;
-    QList<QByteArray> pathSequences;
-
-    //If a hits sequence FASTA file is used, these will store the sequences
-    //that will go there.
-    QList<QString> hitSequenceIDs;
-    QList<QByteArray> hitSequences;
 
     for (size_t i = 0; i < g_blastSearch->m_blastQueries.m_queries.size(); ++i)
     {
@@ -184,70 +202,57 @@ int bandageQueryPaths(QStringList arguments)
             tableOut << queryPath.getAbsolutePathLengthDifferenceString(false) << "\t";
             tableOut << queryPath.getEvalueProduct().asString(false) << "\t";
 
-            //If we are using a separate file for the path sequences, save the
-            //sequence along with its ID to save later, and store the ID here.
-            //Otherwise, just include the sequence in this table.
-            QByteArray sequence = path.getPathSequence();
-            QString pathSequenceID = query->getName() + "_" + QString::number(j+1);
+            const QByteArray sequence = path.getPathSequence();
+            const QString pathSequenceID = query->getName() + "_" + QString::number(j+1);
             if (pathFasta)
             {
-                pathSequenceIDs.push_back(pathSequenceID);
-                pathSequences.push_back(sequence);
+                paths.out << ">" << pathSequenceID << "\n" << AssemblyGraph::addNewlinesToSequence(sequence);
                 tableOut << pathSequenceID << "\n";
             }
             else
                 tableOut << sequence << "\n";
 
-            //If we are also saving the hit sequences, save the hit sequence
-            //along with its ID to save later.
             if (hitsFasta)
             {
-                QList<BlastHit *> hits = queryPath.getHits();
-                for (int k = 0; k < hits.size(); ++k)
-                {
-                    BlastHit * hit = hits[k];
-                    QString hitSequenceID = pathSequenceID + "_" + QString::number(k+1);
-                    QByteArray hitSequence = hit->getNodeSequence();
-                    hitSequenceIDs.push_back(hitSequenceID);
-                    hitSequences.push_back(hitSequence);
-                }
+                const auto pathHits = queryPath.getHits();
+                for (int k = 0; k < pathHits.size(); ++k)
+                    hits.out << ">" << pathSequenceID << "_" << QString::number(k+1) << "\n"
+                             << AssemblyGraph::addNewlinesToSequence(pathHits[k]->getNodeSequence());
             }
         }
     }
 
-    //Write the path sequence FASTA file, if appropriate.
-    if (pathFasta)
+    for (auto *output : outputs)
     {
-        pathsFile.open(QIODevice::WriteOnly | QIODevice::Text);
-        QTextStream pathsOut(&pathsFile);
-
-        for (int i = 0; i < pathSequenceIDs.size(); ++i)
+        if (!flushTextFile(output->out, output->file))
         {
-            pathsOut << ">" + pathSequenceIDs[i] + "\n";
-            pathsOut << AssemblyGraph::addNewlinesToSequence(pathSequences[i]);
+            err << "Bandage error: " << textSaveError(output->filename, output->file) << Qt::endl;
+            return 1;
         }
     }
 
-    //Write the hits sequence FASTA file, if appropriate.
-    if (hitsFasta)
+    // rename refuses to overwrite a file created during the search.
+    QStringList published;
+    for (auto *output : outputs)
     {
-        hitsFile.open(QIODevice::WriteOnly | QIODevice::Text);
-        QTextStream hitsOut(&hitsFile);
-
-        for (int i = 0; i < hitSequenceIDs.size(); ++i)
+        if (!output->file.rename(output->filename))
         {
-            hitsOut << ">" << hitSequenceIDs[i] << "\n";
-            hitsOut << AssemblyGraph::addNewlinesToSequence(hitSequences[i]);
+            err << "Bandage error: " << textSaveError(output->filename, output->file) << Qt::endl;
+            for (const QString &path : published)
+                if (!QFile::remove(path))
+                    err << "Could not remove partial result " << path << Qt::endl;
+            return 1;
         }
+        published << output->filename;
     }
 
     out << "done" << Qt::endl;
 
-    out << Qt::endl << "Results:      " + tableFilename << Qt::endl;
+    out << Qt::endl << "Results:      " + table.filename << Qt::endl;
     if (pathFasta)
-        out << "              " + pathFastaFilename << Qt::endl;
+        out << "              " + paths.filename << Qt::endl;
     if (hitsFasta)
-        out << "              " + hitsFastaFilename << Qt::endl;
+        out << "              " + hits.filename << Qt::endl;
 
     out << Qt::endl << "Summary: Total BLAST queries:           " << g_blastSearch->m_blastQueries.getQueryCount() << Qt::endl;
     out << "         Queries with found paths:      " << g_blastSearch->m_blastQueries.getQueryCountWithAtLeastOnePath() << Qt::endl;

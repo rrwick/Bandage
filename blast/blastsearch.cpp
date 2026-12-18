@@ -223,7 +223,6 @@ bool BlastSearch::createTempDirectory(const QString &parentDirectory)
         return false;
     }
 
-    m_blastQueries.createTempQueryFiles(*m_tempDirectory);
     return true;
 }
 
@@ -243,6 +242,7 @@ QString BlastSearch::tempFilePath(const QString &name) const
 
 void BlastSearch::emptyTempDirectory()
 {
+    m_databaseReady = false;
     if (!m_tempDirectory)
         return;
 
@@ -268,6 +268,10 @@ QString BlastSearch::doAutoBlastSearch()
 
     cleanUp();
 
+    const QString queryError = loadBlastQueriesFromFastaFile(g_settings->blastQueryFilename);
+    if (!queryError.isEmpty())
+        return queryError;
+
     BlastPrograms programs;
     programs.checkStandardLocations();
     if (programs.makeblastdb.isEmpty())
@@ -277,8 +281,6 @@ QString BlastSearch::doAutoBlastSearch()
     buildBlastDatabaseWorker.buildBlastDatabase();
     if (buildBlastDatabaseWorker.m_error != "")
         return buildBlastDatabaseWorker.m_error;
-
-    loadBlastQueriesFromFastaFile(g_settings->blastQueryFilename);
 
     const QString missing = programs.missingSearchTool(m_blastQueries);
     if (!missing.isEmpty())
@@ -295,14 +297,13 @@ QString BlastSearch::doAutoBlastSearch()
 }
 
 
-//This function returns the number of queries loaded from the FASTA file.
-int BlastSearch::loadBlastQueriesFromFastaFile(QString fullFileName)
+QString BlastSearch::loadBlastQueriesFromFastaFile(QString fullFileName)
 {
-    int queriesBefore = int(g_blastSearch->m_blastQueries.m_queries.size());
-
     std::vector<QString> queryNames;
     std::vector<QByteArray> querySequences;
-    AssemblyGraph::readFastaOrFastqFile(fullFileName, &queryNames, &querySequences);
+    const QString error = AssemblyGraph::readSequenceFile(fullFileName, queryNames, querySequences, true);
+    if (!error.isEmpty())
+        return "Could not load queries from " + fullFileName + ": " + error;
 
     for (size_t i = 0; i < queryNames.size(); ++i)
     {
@@ -314,12 +315,10 @@ int BlastSearch::loadBlastQueriesFromFastaFile(QString fullFileName)
         if (queryNameParts.size() > 0)
             queryName = cleanQueryName(queryNameParts[0]);
 
-        g_blastSearch->m_blastQueries.addQuery(new BlastQuery(queryName,
-                                                              querySequences[i]));
+        m_blastQueries.addQuery(new BlastQuery(queryName, querySequences[i]));
     }
 
-    int queriesAfter = int(g_blastSearch->m_blastQueries.m_queries.size());
-    return queriesAfter - queriesBefore;
+    return {};
 }
 
 

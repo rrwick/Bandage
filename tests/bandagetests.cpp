@@ -74,14 +74,16 @@ private slots:
     void loadCsvLabelsAndColours();
     void csvColourCategories();
     void csvImportFailure();
-    void imageSaveFailure_data();
-    void imageSaveFailure();
+    void saveFailure_data();
+    void saveFailure();
     void svgBatches();
     void svgBatchFailure();
     void svgBatchShortWrite();
     void oversizedImageExport_data();
     void oversizedImageExport();
+    void queryFileValidation();
     void blastTempDirectory();
+    void blastTempFileFailures();
     void blastProgramDiscovery();
     void blastMissingPrograms();
 #ifdef Q_OS_UNIX
@@ -627,11 +629,15 @@ void BandageTests::csvImportFailure()
                               "did not match any node in the graph."));
 }
 
-void BandageTests::imageSaveFailure_data()
+void BandageTests::saveFailure_data()
 {
     QTest::addColumn<QByteArray>("action");
     QTest::addColumn<QString>("filter");
     QTest::addColumn<QString>("filename");
+    QTest::newRow("all-gfa") << QByteArray("saveEntireGraphToGfa") << QString("GFA (*.gfa)") << QString("graph.gfa");
+    QTest::newRow("visible-gfa") << QByteArray("saveVisibleGraphToGfa") << QString("GFA (*.gfa)") << QString("graph.gfa");
+    QTest::newRow("all-fasta") << QByteArray("saveEntireGraphToFasta") << QString("FASTA (*.fasta)") << QString("graph.fasta");
+    QTest::newRow("positive-fasta") << QByteArray("saveEntireGraphToFastaOnlyPositiveNodes") << QString("FASTA (*.fasta)") << QString("graph.fasta");
     for (const QByteArray & action : {QByteArray("saveImageCurrentView"), QByteArray("saveImageEntireScene")})
     {
         QTest::newRow(action + "-png") << action << QString("PNG (*.png)") << QString("graph.png");
@@ -640,7 +646,7 @@ void BandageTests::imageSaveFailure_data()
     }
 }
 
-void BandageTests::imageSaveFailure()
+void BandageTests::saveFailure()
 {
     QFETCH(QByteArray, action);
     QFETCH(QString, filter);
@@ -696,7 +702,17 @@ void BandageTests::imageSaveFailure()
     QCOMPARE(g_graphicsView->getRotation(), 30.0);
     QVERIFY(!g_settings->positionTextNodeCentre);
     QCOMPARE(g_memory->rememberedPath, QFileInfo(path).absolutePath());
-    if (filename.endsWith(".svg"))
+    if (filename.endsWith(".gfa") || filename.endsWith(".fasta"))
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QByteArray contents = file.readAll();
+        if (filename.endsWith(".gfa"))
+            QCOMPARE(contents.count("S\t"), 44);
+        else
+            QCOMPARE(contents.count('>'), action.endsWith("PositiveNodes") ? 44 : 88);
+    }
+    else if (filename.endsWith(".svg"))
     {
         QFile svg(path);
         QVERIFY(svg.open(QIODevice::ReadOnly));
@@ -918,6 +934,79 @@ static QString programPath(const QTemporaryDir &directory, QString name)
     name += ".exe";
 #endif
     return directory.filePath(name);
+}
+
+void BandageTests::queryFileValidation()
+{
+    createGlobals();
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QFile file(folder.filePath("queries"));
+    auto &queries = g_blastSearch->m_blastQueries;
+    QVERIFY(g_blastSearch->loadBlastQueriesFromFastaFile(file.fileName()).contains(file.fileName()));
+
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("\n \n@first description\nACGT\n+\n!!!!\n@second\nACT\n+\n!!!\n");
+    file.close();
+    QCOMPARE(g_blastSearch->loadBlastQueriesFromFastaFile(file.fileName()), QString());
+    QCOMPARE(queries.getQueryCount(), 2);
+    QCOMPARE(queries.m_queries.front()->getName(), QString("first"));
+
+    // The whole import must fail even if only the last record is incomplete.
+    for (const char *input : {"", "  \n", "unrecognised\n", ">\nACGT\n", ">ok\nACGT\n>empty\n",
+                              "@short\nACGT\n", "@ok\nACGT\n+\n!!!!\n@short\nACGT\n+\n!!!\n",
+                              "@bad\nACGT\n-\n!!!!\n"})
+    {
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(input);
+        file.close();
+        const QString error = g_blastSearch->loadBlastQueriesFromFastaFile(file.fileName());
+        QVERIFY2(error.contains(file.fileName()), input);
+        QCOMPARE(queries.getQueryCount(), 2);
+    }
+}
+
+// Block each temporary filename with a directory, even when running as root.
+void BandageTests::blastTempFileFailures()
+{
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test_query_paths.gfa"));
+    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QTemporaryDir tools;
+    QVERIFY(tools.isValid());
+    const QString program = programPath(tools, "makeblastdb");
+    QVERIFY(QFile::copy(QCoreApplication::applicationFilePath(), program));
+    const QString marker = program + ".ran";
+
+    const QString database = g_blastSearch->tempFilePath("all_nodes.fasta");
+    QVERIFY(QDir().mkdir(database));
+    BuildBlastDatabaseWorker build(program);
+    build.buildBlastDatabase();
+    QVERIFY2(build.m_error.contains(database), qPrintable(build.m_error));
+    QVERIFY(!QFile::exists(marker));
+    QVERIFY(!g_blastSearch->m_databaseReady);
+    QVERIFY(QDir().rmdir(database));
+    build.buildBlastDatabase();
+    QCOMPARE(build.m_error, QString());
+    QVERIFY(QFile::remove(marker));
+
+    for (QString name : {"nucl_queries.fasta", "prot_queries.fasta"})
+    {
+        const QString path = g_blastSearch->tempFilePath(name);
+        QVERIFY(QDir().mkdir(path));
+        auto &queries = g_blastSearch->m_blastQueries;
+        queries.clearAllQueries();
+        queries.addQuery(new BlastQuery("test", name.startsWith("nucl") ? "ACGT" : "PEPTIDE"));
+        RunBlastSearchWorker search(program, program, "");
+        search.runBlastSearch();
+        QVERIFY2(search.m_error.contains(path), qPrintable(search.m_error));
+        QVERIFY(!QFile::exists(marker));
+        QVERIFY(QDir().rmdir(path));
+        RunBlastSearchWorker retry(program, program, "");
+        retry.runBlastSearch();
+        QCOMPARE(retry.m_error, QString());
+        QVERIFY(QFile::remove(marker));
+    }
 }
 
 void BandageTests::blastProgramDiscovery()
@@ -1695,6 +1784,7 @@ void BandageTests::blastRenameSortedQueries()
                     QCOMPARE(hitCounts.value(q->getName()), q->hitCount());
 
                 QFile file(g_blastSearch->tempFilePath("nucl_queries.fasta"));
+                QCOMPARE(blastQueries.writeTempFile(file.fileName(), NUCLEOTIDE), QString());
                 QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
                 QStringList fileHeaders;
                 for (QString line : QString(file.readAll()).split("\n"))
@@ -2490,7 +2580,7 @@ void BandageTests::velvetToGfa()
     QTemporaryDir output;
     QVERIFY(output.isValid());
     const QString filename = output.filePath("graph.gfa");
-    QVERIFY(g_assemblyGraph->saveEntireGraphToGfa(filename));
+    QCOMPARE(g_assemblyGraph->saveGraphToGfa(filename), QString());
     createGlobals();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(filename));
 
@@ -2541,7 +2631,7 @@ void BandageTests::spadesToGfa()
     QTemporaryDir output;
     QVERIFY(output.isValid());
     const QString filename = output.filePath("graph.gfa");
-    QVERIFY(g_assemblyGraph->saveEntireGraphToGfa(filename));
+    QCOMPARE(g_assemblyGraph->saveGraphToGfa(filename), QString());
     createGlobals();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(filename));
 
@@ -2594,7 +2684,7 @@ void BandageTests::saveGfaWithoutSequence()
     createGlobals();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(input.fileName()));
     QFile output(dir.filePath("output.gfa"));
-    QVERIFY(g_assemblyGraph->saveEntireGraphToGfa(output.fileName()));
+    QCOMPARE(g_assemblyGraph->saveGraphToGfa(output.fileName()), QString());
     QVERIFY(output.open(QIODevice::ReadOnly | QIODevice::Text));
     QCOMPARE(output.readAll(), segment);
 }

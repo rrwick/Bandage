@@ -17,6 +17,7 @@
 
 
 #include "assemblygraph.h"
+#include "../program/textfile.h"
 #include <QHash>
 #include <QMapIterator>
 #include "../program/globals.h"
@@ -469,11 +470,13 @@ void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
     m_depthTag = "KC";
 
     bool firstLine = true;
-    QFile inputFile(fullFileName);
-    if (inputFile.open(QIODevice::ReadOnly))
     {
+        QFile inputFile(fullFileName);
+        if (!inputFile.open(QIODevice::ReadOnly))
+            throw inputFile.errorString();
+
         QTextStream in(&inputFile);
-        while (!in.atEnd())
+        while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
             QApplication::processEvents();
             QString line = in.readLine();
@@ -506,7 +509,10 @@ void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
                     nodeDepth = double(nodeDetails.at(3).toInt());
 
                 QByteArray sequence = in.readLine().toLocal8Bit();
-                QByteArray revCompSequence = in.readLine().toLocal8Bit();
+                const QString reverseLine = in.readLine();
+                if (reverseLine.isNull())
+                    throw QString("Incomplete LastGraph node record.");
+                QByteArray revCompSequence = reverseLine.toLocal8Bit();
 
                 DeBruijnNode * node = new DeBruijnNode(posNodeName, nodeDepth, sequence);
                 DeBruijnNode * reverseComplementNode = new DeBruijnNode(negNodeName, nodeDepth, revCompSequence);
@@ -534,6 +540,8 @@ void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
             else if (line.startsWith("NR"))
                 break;
         }
+        if (inputFile.error() != QFileDevice::NoError)
+            throw inputFile.errorString();
         inputFile.close();
 
         setAllEdgesExactOverlap(0);
@@ -573,8 +581,11 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
     *customColours = false;
     *bandageOptionsError = "";
 
-    QFile inputFile(fullFileName);
-    if (inputFile.open(QIODevice::ReadOnly)) {
+    {
+        QFile inputFile(fullFileName);
+        if (!inputFile.open(QIODevice::ReadOnly))
+            throw inputFile.errorString();
+
         std::vector<QString> edgeStartingNodeNames;
         std::vector<QString> edgeEndingNodeNames;
         std::vector<int> edgeOverlaps;
@@ -583,7 +594,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
         QMap<QString, QString> labels;
 
         QTextStream in(&inputFile);
-        while (!in.atEnd()) {
+        while (!in.atEnd() && inputFile.error() == QFileDevice::NoError) {
             QApplication::processEvents();
             QString line = in.readLine();
 
@@ -774,6 +785,9 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
             }
         }
 
+        if (inputFile.error() != QFileDevice::NoError)
+            throw inputFile.errorString();
+
         //Pair up reverse complements, creating them if necessary.
         QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
         while (i.hasNext()) {
@@ -831,7 +845,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
             }
 
             QTextStream in(&readToTigFile);
-            while (!in.atEnd()) {
+            while (!in.atEnd() && readToTigFile.error() == QFileDevice::NoError) {
                 QApplication::processEvents();
                 QString line = in.readLine();
                 QStringList lineParts = line.split(QRegularExpression("\t"));
@@ -849,6 +863,9 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
                         baseCounts[nodeName] += readLength;
                 }
             }
+
+            if (readToTigFile.error() != QFileDevice::NoError)
+                throw readToTigFilename + ": " + readToTigFile.errorString();
 
             // A node's depth is its total bases divided by its length.
             QMapIterator<QString, DeBruijnNode*> j(m_deBruijnGraphNodes);
@@ -934,15 +951,17 @@ void AssemblyGraph::buildDeBruijnGraphFromFastg(QString fullFileName)
     m_filename = fullFileName;
     m_depthTag = "KC";
 
-    QFile inputFile(fullFileName);
-    if (inputFile.open(QIODevice::ReadOnly))
     {
+        QFile inputFile(fullFileName);
+        if (!inputFile.open(QIODevice::ReadOnly))
+            throw inputFile.errorString();
+
         std::vector<QString> edgeStartingNodeNames;
         std::vector<QString> edgeEndingNodeNames;
         DeBruijnNode * node = 0;
 
         QTextStream in(&inputFile);
-        while (!in.atEnd())
+        while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
             QApplication::processEvents();
 
@@ -959,6 +978,8 @@ void AssemblyGraph::buildDeBruijnGraphFromFastg(QString fullFileName)
                 QStringList nodeDetails = line.split(":");
 
                 QString thisNode = nodeDetails.at(0);
+                if (thisNode.isEmpty())
+                    throw QString("Missing FASTG node name.");
 
                 //A single quote as the last character indicates a negative node.
                 bool negativeNode = thisNode.at(thisNode.size() - 1) == '\'';
@@ -1032,6 +1053,8 @@ void AssemblyGraph::buildDeBruijnGraphFromFastg(QString fullFileName)
             }
         }
 
+        if (inputFile.error() != QFileDevice::NoError)
+            throw inputFile.errorString();
         inputFile.close();
 
         //If all went well, each node will have a reverse complement and the code
@@ -1116,7 +1139,9 @@ void AssemblyGraph::buildDeBruijnGraphFromTrinityFasta(QString fullFileName)
 
     std::vector<QString> names;
     std::vector<QByteArray> sequences;
-    readFastaFile(fullFileName, &names, &sequences);
+    const QString error = readSequenceFile(fullFileName, names, sequences);
+    if (!error.isEmpty())
+        throw error;
 
     std::vector<QString> edgeStartingNodeNames;
     std::vector<QString> edgeEndingNodeNames;
@@ -1256,15 +1281,17 @@ int AssemblyGraph::buildDeBruijnGraphFromAsqg(QString fullFileName)
 
     int badEdgeCount = 0;
 
-    QFile inputFile(fullFileName);
-    if (inputFile.open(QIODevice::ReadOnly))
     {
+        QFile inputFile(fullFileName);
+        if (!inputFile.open(QIODevice::ReadOnly))
+            throw inputFile.errorString();
+
         std::vector<QString> edgeStartingNodeNames;
         std::vector<QString> edgeEndingNodeNames;
         std::vector<int> edgeOverlaps;
 
         QTextStream in(&inputFile);
-        while (!in.atEnd())
+        while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
             QApplication::processEvents();
             QString line = in.readLine();
@@ -1361,6 +1388,9 @@ int AssemblyGraph::buildDeBruijnGraphFromAsqg(QString fullFileName)
             }
         }
 
+        if (inputFile.error() != QFileDevice::NoError)
+            throw inputFile.errorString();
+
         //Pair up reverse complements, creating them if necessary.
         QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
         while (i.hasNext())
@@ -1396,7 +1426,9 @@ void AssemblyGraph::buildDeBruijnGraphFromPlainFasta(QString fullFileName)
 
     std::vector<QString> names;
     std::vector<QByteArray> sequences;
-    readFastaFile(fullFileName, &names, &sequences);
+    const QString error = readSequenceFile(fullFileName, names, sequences);
+    if (!error.isEmpty())
+        throw error;
 
     std::vector<QString> circularNodeNames;
     for (size_t i = 0; i < names.size(); ++i)
@@ -1490,76 +1522,37 @@ QString AssemblyGraph::cleanNodeName(QString name)
 }
 
 
-GraphFileType AssemblyGraph::getGraphFileTypeFromFile(QString fullFileName)
+GraphFileType AssemblyGraph::getGraphFileTypeFromFile(const QString &filename, QString &error)
 {
-    if (checkFileIsLastGraph(fullFileName))
+    error.clear();
+    QFile file(filename);
+    if (!file.open(QIODevice::ReadOnly))
+    {
+        error = file.errorString();
+        return UNKNOWN_FILE_TYPE;
+    }
+    QTextStream in(&file);
+    const QString line = in.readLine();
+    if (file.error() != QFileDevice::NoError)
+    {
+        error = file.errorString();
+        return UNKNOWN_FILE_TYPE;
+    }
+    if (line.contains(QRegularExpression("^\\d+\\s+\\d+\\s+\\d+\\s+\\d+")))
         return LAST_GRAPH;
-    if (checkFileIsFastG(fullFileName))
+    if (line.contains(QRegularExpression("^>(NODE|EDGE).*;")))
         return FASTG;
-    if (checkFileIsGfa(fullFileName))
+    if (line.contains(QRegularExpression("^[SLH]\t")))
         return GFA;
-    if (checkFileIsTrinityFasta(fullFileName))
+    if (line.contains("path=["))
         return TRINITY;
-    if (checkFileIsAsqg(fullFileName))
+    if (line.startsWith("HT\t"))
         return ASQG;
-    if (checkFileIsFasta(fullFileName))
+    if (line.startsWith('>'))
         return PLAIN_FASTA;
     return UNKNOWN_FILE_TYPE;
 }
 
-
-//Cursory look to see if file appears to be a LastGraph file.
-bool AssemblyGraph::checkFileIsLastGraph(QString fullFileName)
-{
-    return checkFirstLineOfFile(fullFileName, "^\\d+\\s+\\d+\\s+\\d+\\s+\\d+");
-}
-
-//Cursory look to see if file appears to be a FASTG file.
-bool AssemblyGraph::checkFileIsFastG(QString fullFileName)
-{
-    return checkFirstLineOfFile(fullFileName, "^>(NODE|EDGE).*;");
-}
-
-//Cursory look to see if file appears to be a FASTA file.
-bool AssemblyGraph::checkFileIsFasta(QString fullFileName)
-{
-    return checkFirstLineOfFile(fullFileName, "^>");
-}
-
-//Cursory look to see if file appears to be a GFA file.
-bool AssemblyGraph::checkFileIsGfa(QString fullFileName)
-{
-    return checkFirstLineOfFile(fullFileName, "^[SLH]\t");
-}
-
-//Cursory look to see if file appears to be a Trinity.fasta file.
-bool AssemblyGraph::checkFileIsTrinityFasta(QString fullFileName)
-{
-    return checkFirstLineOfFile(fullFileName, "path=\\[");
-}
-
-//Cursory look to see if file appears to be an ASQG file.
-bool AssemblyGraph::checkFileIsAsqg(QString fullFileName)
-{
-    return checkFirstLineOfFile(fullFileName, "^HT\t");
-}
-
-
-bool AssemblyGraph::checkFirstLineOfFile(QString fullFileName, QString regExp)
-{
-    QFile inputFile(fullFileName);
-    if (inputFile.open(QIODevice::ReadOnly))
-    {
-        QTextStream in(&inputFile);
-        if (in.atEnd())
-            return false;
-        QRegularExpression rx(regExp);
-        QString line = in.readLine();
-        if (rx.match(line).hasMatch())
-            return true;
-    }
-    return false;
-}
 
 // Parse one CSV or TSV line. Quoted fields spanning multiple lines are unsupported.
 QStringList AssemblyGraph::splitCsv(const QString & line, QChar sep)
@@ -1794,12 +1787,16 @@ QString AssemblyGraph::getNodeNameFromString(QString string)
 }
 
 //Returns true if successful, false if not.
-bool AssemblyGraph::loadGraphFromFile(QString filename)
+bool AssemblyGraph::loadGraphFromFile(QString filename, QString *error)
 {
-    GraphFileType graphFileType = getGraphFileTypeFromFile(filename);
-
+    QString reason;
+    GraphFileType graphFileType = getGraphFileTypeFromFile(filename, reason);
     if (graphFileType == UNKNOWN_FILE_TYPE)
+    {
+        if (error)
+            *error = reason.isEmpty() ? "Unrecognised graph format." : reason;
         return false;
+    }
 
     try
     {
@@ -1821,8 +1818,16 @@ bool AssemblyGraph::loadGraphFromFile(QString filename)
             buildDeBruijnGraphFromPlainFasta(filename);
     }
 
+    catch (const QString &reason)
+    {
+        if (error)
+            *error = reason;
+        return false;
+    }
     catch (...)
     {
+        if (error)
+            *error = "Invalid graph file.";
         return false;
     }
 
@@ -2430,99 +2435,63 @@ QString AssemblyGraph::getOppositeNodeName(QString nodeName)
 }
 
 
-void AssemblyGraph::readFastaOrFastqFile(QString filename, std::vector<QString> * names,
-                                         std::vector<QByteArray> * sequences) {
-    QChar firstChar = QChar(0);
-    QFile inputFile(filename);
-    if (inputFile.open(QIODevice::ReadOnly)) {
-        QTextStream in(&inputFile);
-        QString firstLine = in.readLine();
-        firstChar = firstLine.at(0);
-        inputFile.close();
-    }
-    if (firstChar == '>')
-        readFastaFile(filename, names, sequences);
-    else if (firstChar == '@')
-        readFastqFile(filename, names, sequences);
-}
-
-
-
-void AssemblyGraph::readFastaFile(QString filename, std::vector<QString> * names, std::vector<QByteArray> * sequences)
+QString AssemblyGraph::readSequenceFile(const QString &filename, std::vector<QString> &names,
+                                        std::vector<QByteArray> &sequences, bool allowFastq)
 {
-    QFile inputFile(filename);
-    if (inputFile.open(QIODevice::ReadOnly))
+    QFile file(filename);
+    if (!file.open(QIODevice::ReadOnly))
+        return file.errorString();
+
+    QTextStream in(&file);
+    auto nextHeader = [&]() {
+        QString line;
+        do {
+            line = in.readLine();
+        } while (!line.isNull() && line.trimmed().isEmpty());
+        return line;
+    };
+
+    QString line = nextHeader();
+    const bool fastq = allowFastq && line.startsWith('@');
+    while (!line.isNull())
     {
-        QString name = "";
-        QByteArray sequence = "";
-
-        QTextStream in(&inputFile);
-        while (!in.atEnd())
+        QApplication::processEvents();
+        if (fastq)
         {
-            QApplication::processEvents();
-
-            QString line = in.readLine();
-
-            if (line.length() == 0)
-                continue;
-
-            if (line.at(0) == '>')
+            const QString header = line.simplified();
+            const QByteArray sequence = in.readLine().simplified().toLocal8Bit();
+            const QString separator = in.readLine();
+            const QString qualities = in.readLine();
+            if (!header.startsWith('@') || header.size() < 2 || sequence.isEmpty() ||
+                    !separator.startsWith('+') || qualities.size() != sequence.size())
+                return "Invalid or incomplete FASTQ record.";
+            names.push_back(header.mid(1));
+            sequences.push_back(sequence);
+            line = nextHeader();
+        }
+        else
+        {
+            if (!line.startsWith('>'))
+                return allowFastq ? "Expected a FASTA or FASTQ file." : "Expected a FASTA file.";
+            const QString name = line.mid(1);
+            QByteArray sequence;
+            line = in.readLine();
+            while (!line.isNull() && !line.startsWith('>'))
             {
-                //If there is a current sequence, add it to the vectors now.
-                if (name.length() > 0)
-                {
-                    names->push_back(name);
-                    sequences->push_back(sequence);
-                }
-
-                line.remove(0, 1); //Remove '>' from start
-                name = line;
-                sequence = "";
-            }
-
-            else //It's a sequence line
                 sequence += line.simplified().toUtf8();
+                line = in.readLine();
+            }
+            if (name.trimmed().isEmpty() || sequence.isEmpty())
+                return "Incomplete FASTA record.";
+            names.push_back(name);
+            sequences.push_back(sequence);
         }
-
-        //Add the last target to the results now.
-        if (name.length() > 0)
-        {
-            names->push_back(name);
-            sequences->push_back(sequence);
-        }
-
-        inputFile.close();
     }
-}
-
-
-void AssemblyGraph::readFastqFile(QString filename, std::vector<QString> * names, std::vector<QByteArray> * sequences)
-{
-    QFile inputFile(filename);
-    if (inputFile.open(QIODevice::ReadOnly))
-    {
-        QTextStream in(&inputFile);
-        while (!in.atEnd())
-        {
-            QApplication::processEvents();
-
-            QString name = in.readLine().simplified();
-            QByteArray sequence = in.readLine().simplified().toLocal8Bit();
-            in.readLine();  // separator
-            in.readLine();  // qualities
-
-            if (name.length() == 0)
-                continue;
-            if (sequence.length() == 0)
-                continue;
-            if (name.at(0) != '@')
-                continue;
-            name.remove(0, 1); //Remove '@' from start
-            names->push_back(name);
-            sequences->push_back(sequence);
-        }
-        inputFile.close();
-    }
+    if (file.error() != QFileDevice::NoError)
+        return file.errorString();
+    if (names.empty())
+        return "No sequences found.";
+    return {};
 }
 
 
@@ -3283,111 +3252,37 @@ int AssemblyGraph::mergeAllPossible(MyGraphicsScene * scene,
     return allMerges.size();
 }
 
-void AssemblyGraph::saveEntireGraphToFasta(QString filename)
+QString AssemblyGraph::saveGraphToFasta(const QString &filename, bool positiveOnly) const
 {
-    QFile file(filename);
-    file.open(QIODevice::WriteOnly | QIODevice::Text);
-    QTextStream out(&file);
-
-    QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-    while (i.hasNext())
-    {
-        i.next();
-        out << i.value()->getFasta(true);
-    }
+    return saveTextFile(filename, [&](QTextStream &out) {
+        for (DeBruijnNode *node : m_deBruijnGraphNodes)
+            if (!positiveOnly || node->isPositiveNode())
+                out << node->getFasta(!positiveOnly);
+    });
 }
 
-void AssemblyGraph::saveEntireGraphToFastaOnlyPositiveNodes(QString filename)
+QString AssemblyGraph::saveGraphToGfa(const QString &filename, bool visibleOnly) const
 {
-    QFile file(filename);
-    file.open(QIODevice::WriteOnly | QIODevice::Text);
-    QTextStream out(&file);
+    return saveTextFile(filename, [&](QTextStream &out) {
+        for (DeBruijnNode *node : m_deBruijnGraphNodes)
+            if (node->isPositiveNode() && (!visibleOnly || node->thisNodeOrReverseComplementIsDrawn()))
+                out << node->getGfaSegmentLine(m_depthTag);
 
-    QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-    while (i.hasNext())
-    {
-        i.next();
-        DeBruijnNode * node = i.value();
-        if (node->isPositiveNode())
-            out << node->getFasta(false);
-    }
+        QList<DeBruijnEdge*> edges;
+        for (DeBruijnEdge *edge : m_deBruijnGraphEdges)
+        {
+            if (!edge->isPositiveEdge())
+                continue;
+            if (visibleOnly && (!edge->getStartingNode()->thisNodeOrReverseComplementIsDrawn() ||
+                                !edge->getEndingNode()->thisNodeOrReverseComplementIsDrawn()))
+                continue;
+            edges.push_back(edge);
+        }
+        std::sort(edges.begin(), edges.end(), DeBruijnEdge::compareEdgePointers);
+        for (DeBruijnEdge *edge : edges)
+            out << edge->getGfaLinkLine();
+    });
 }
-
-bool AssemblyGraph::saveEntireGraphToGfa(QString filename)
-{
-    QFile file(filename);
-    bool success = file.open(QIODevice::WriteOnly | QIODevice::Text);
-    if (!success)
-        return false;
-
-    QTextStream out(&file);
-
-    QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-    while (i.hasNext())
-    {
-        i.next();
-        DeBruijnNode * node = i.value();
-        if (node->isPositiveNode())
-            out << node->getGfaSegmentLine(m_depthTag);
-    }
-
-    QList<DeBruijnEdge*> edgesToSave;
-    QMapIterator<QPair<DeBruijnNode*, DeBruijnNode*>, DeBruijnEdge*> j(m_deBruijnGraphEdges);
-    while (j.hasNext())
-    {
-        j.next();
-        DeBruijnEdge * edge = j.value();
-        if (edge->isPositiveEdge())
-            edgesToSave.push_back(edge);
-    }
-
-    std::sort(edgesToSave.begin(), edgesToSave.end(), DeBruijnEdge::compareEdgePointers);
-
-    for (int i = 0; i < edgesToSave.size(); ++i)
-        out << edgesToSave[i]->getGfaLinkLine();
-
-    return true;
-}
-
-bool AssemblyGraph::saveVisibleGraphToGfa(QString filename)
-{
-    QFile file(filename);
-    bool success = file.open(QIODevice::WriteOnly | QIODevice::Text);
-    if (!success)
-        return false;
-
-    QTextStream out(&file);
-
-    QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-    while (i.hasNext())
-    {
-        i.next();
-        DeBruijnNode * node = i.value();
-        if (node->thisNodeOrReverseComplementIsDrawn() && node->isPositiveNode())
-            out << node->getGfaSegmentLine(m_depthTag);
-    }
-
-    QList<DeBruijnEdge*> edgesToSave;
-    QMapIterator<QPair<DeBruijnNode*, DeBruijnNode*>, DeBruijnEdge*> j(m_deBruijnGraphEdges);
-    while (j.hasNext())
-    {
-        j.next();
-        DeBruijnEdge * edge = j.value();
-        if (edge->getStartingNode()->thisNodeOrReverseComplementIsDrawn() &&
-                edge->getEndingNode()->thisNodeOrReverseComplementIsDrawn() &&
-                edge->isPositiveEdge())
-            edgesToSave.push_back(edge);
-    }
-
-    std::sort(edgesToSave.begin(), edgesToSave.end(), DeBruijnEdge::compareEdgePointers);
-
-    for (int i = 0; i < edgesToSave.size(); ++i)
-        out << edgesToSave[i]->getGfaLinkLine();
-
-    return true;
-}
-
-
 
 
 //This function changes the name of a node pair.  The new and old names are
@@ -3808,7 +3703,8 @@ bool AssemblyGraph::attemptToLoadSequencesFromFasta()
     bool atLeastOneNodeSequenceLoaded = false;
     std::vector<QString> names;
     std::vector<QByteArray> sequences;
-    readFastaFile(fastaName, &names, &sequences);
+    if (!readSequenceFile(fastaName, names, sequences).isEmpty())
+        return false;
 
     for (size_t i = 0; i < names.size(); ++i)
     {

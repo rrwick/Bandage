@@ -95,16 +95,8 @@ public:
     void recalculateAllDepthsRelativeToDrawnMean();
     void recalculateAllNodeWidths();
 
-    GraphFileType getGraphFileTypeFromFile(QString fullFileName);
-    bool checkFileIsLastGraph(QString fullFileName);
-    bool checkFileIsFastG(QString fullFileName);
-    bool checkFileIsFasta(QString fullFileName);
-    bool checkFileIsGfa(QString fullFileName);
-    bool checkFileIsTrinityFasta(QString fullFileName);
-    bool checkFileIsAsqg(QString fullFileName);
-    bool checkFirstLineOfFile(QString fullFileName, QString regExp);
-
-    bool loadGraphFromFile(QString filename);
+    GraphFileType getGraphFileTypeFromFile(const QString &filename, QString &error);
+    bool loadGraphFromFile(QString filename, QString *error = nullptr);
     void buildOgdfGraphFromNodesAndEdges(std::vector<DeBruijnNode *> startingNodes,
                                          int nodeDistance);
     void addGraphicsItemsToScene(MyGraphicsScene * scene);
@@ -128,12 +120,8 @@ public:
     void setAllEdgesExactOverlap(int overlap);
     void autoDetermineAllEdgesExactOverlap();
 
-    static void readFastaOrFastqFile(QString filename, std::vector<QString> * names,
-                                     std::vector<QByteArray> * sequences);
-    static void readFastaFile(QString filename, std::vector<QString> * names,
-                              std::vector<QByteArray> * sequences);
-    static void readFastqFile(QString filename, std::vector<QString> * names,
-                              std::vector<QByteArray> * sequences);
+    static QString readSequenceFile(const QString &filename, std::vector<QString> &names,
+                                    std::vector<QByteArray> &sequences, bool allowFastq = false);
 
     int getDrawnNodeCount() const;
     void deleteNodes(std::vector<DeBruijnNode *> * nodes);
@@ -150,10 +138,8 @@ public:
     int mergeAllPossible(MyGraphicsScene * scene = 0,
                          MyProgressDialog * progressDialog = 0);
 
-    void saveEntireGraphToFasta(QString filename);
-    void saveEntireGraphToFastaOnlyPositiveNodes(QString filename);
-    bool saveEntireGraphToGfa(QString filename);
-    bool saveVisibleGraphToGfa(QString filename);
+    QString saveGraphToFasta(const QString &filename, bool positiveOnly) const;
+    QString saveGraphToGfa(const QString &filename, bool visibleOnly = false) const;
     void changeNodeName(QString oldName, QString newName);
     NodeNameStatus checkNodeNameValidity(QString nodeName);
     void changeNodeDepth(std::vector<DeBruijnNode *> * nodes,

@@ -19,11 +19,10 @@
 #include "blastqueries.h"
 #include "../program/globals.h"
 #include "../program/settings.h"
-#include <QTextStream>
+#include "../program/textfile.h"
 #include "../program/memory.h"
 
-BlastQueries::BlastQueries() :
-    m_tempNuclFile(0), m_tempProtFile(0)
+BlastQueries::BlastQueries()
 {
     m_presetColours = getPresetColours();
 }
@@ -34,12 +33,6 @@ BlastQueries::~BlastQueries()
     clearAllQueries();
 }
 
-
-void BlastQueries::createTempQueryFiles(const QTemporaryDir &directory)
-{
-    m_tempNuclFile.reset(new QFile(directory.filePath("nucl_queries.fasta")));
-    m_tempProtFile.reset(new QFile(directory.filePath("prot_queries.fasta")));
-}
 
 BlastQuery * BlastQueries::getQueryFromName(QString queryName)
 {
@@ -62,7 +55,6 @@ void BlastQueries::addQuery(BlastQuery * newQuery)
     newQuery->setColour(m_presetColours[colourIndex]);
 
     m_queries.push_back(newQuery);
-    updateTempFiles();
 }
 
 
@@ -72,7 +64,6 @@ void BlastQueries::addQuery(BlastQuery * newQuery)
 QString BlastQueries::renameQuery(BlastQuery * newQuery, QString newName)
 {
     newQuery->setName(getUniqueName(newName));
-    updateTempFiles();
     return newQuery->getName();
 }
 
@@ -104,7 +95,6 @@ void BlastQueries::clearAllQueries()
     for (size_t i = 0; i < m_queries.size(); ++i)
         delete m_queries[i];
     m_queries.clear();
-    deleteTempFiles();
 }
 
 void BlastQueries::clearSomeQueries(std::vector<BlastQuery *> queriesToRemove)
@@ -114,44 +104,16 @@ void BlastQueries::clearSomeQueries(std::vector<BlastQuery *> queriesToRemove)
         m_queries.erase(std::remove(m_queries.begin(), m_queries.end(), queriesToRemove[i]), m_queries.end());
         delete queriesToRemove[i];
     }
-
-    updateTempFiles();
 }
 
-void BlastQueries::deleteTempFiles()
+// Write a fresh snapshot just before each search, including any edits since the last run.
+QString BlastQueries::writeTempFile(const QString &filename, SequenceType type) const
 {
-    if (tempNuclFileExists())
-        m_tempNuclFile->remove();
-    if (tempProtFileExists())
-        m_tempProtFile->remove();
-}
-
-void BlastQueries::updateTempFiles()
-{
-    deleteTempFiles();
-
-    if (getQueryCount(NUCLEOTIDE) > 0)
-        writeTempFile(m_tempNuclFile, NUCLEOTIDE);
-
-    if (getQueryCount(PROTEIN) > 0)
-        writeTempFile(m_tempProtFile, PROTEIN);
-}
-
-
-void BlastQueries::writeTempFile(QSharedPointer<QFile> file, SequenceType sequenceType)
-{
-    file->open(QIODevice::Append | QIODevice::Text);
-    QTextStream out(file.data());
-    for (size_t i = 0; i < m_queries.size(); ++i)
-    {
-        if (m_queries[i]->getSequenceType() == sequenceType)
-        {
-            out << ">" << m_queries[i]->getName() << "\n";
-            out << m_queries[i]->getSequence();
-            out << "\n";
-        }
-    }
-    file->close();
+    return saveTextFile(filename, [&](QTextStream &out) {
+        for (const BlastQuery *query : m_queries)
+            if (query->getSequenceType() == type)
+                out << ">" << query->getName() << "\n" << query->getSequence() << "\n";
+    });
 }
 
 
@@ -205,20 +167,6 @@ int BlastQueries::getQueryCount(SequenceType sequenceType)
             ++count;
     }
     return count;
-}
-
-
-bool BlastQueries::tempNuclFileExists()
-{
-    if (m_tempNuclFile.isNull())
-        return false;
-    return m_tempNuclFile->exists();
-}
-bool BlastQueries::tempProtFileExists()
-{
-    if (m_tempProtFile.isNull())
-        return false;
-    return m_tempProtFile->exists();
 }
 
 

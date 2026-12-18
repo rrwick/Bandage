@@ -127,6 +127,7 @@ HEADERS  += \
     program/settings.h \
     program/globals.h \
     program/graphlayoutworker.h \
+    program/textfile.h \
     program/imagewriter.h \
     program/batchedsvggenerator.h \
     graph/debruijnnode.h \

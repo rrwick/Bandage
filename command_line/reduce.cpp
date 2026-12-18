@@ -73,10 +73,9 @@ int bandageReduce(QStringList arguments)
         return 1;
     }
 
-    bool loadSuccess = g_assemblyGraph->loadGraphFromFile(inputFilename);
-    if (!loadSuccess)
+    if (!g_assemblyGraph->loadGraphFromFile(inputFilename, &error))
     {
-        outputText("Bandage error: could not load " + inputFilename, &err);
+        err << "Bandage error: could not load " << inputFilename << ": " << error << Qt::endl;
         return 1;
     }
 
@@ -109,10 +108,10 @@ int bandageReduce(QStringList arguments)
 
     g_assemblyGraph->buildOgdfGraphFromNodesAndEdges(startingNodes, g_settings->nodeDistance);
 
-    bool success = g_assemblyGraph->saveVisibleGraphToGfa(outputFilename);
-    if (!success)
+    error = g_assemblyGraph->saveGraphToGfa(outputFilename, true);
+    if (!error.isEmpty())
     {
-        err << "Bandage was unable to save the graph file." << Qt::endl;
+        err << "Bandage error: " << error << Qt::endl;
         return 1;
     }
 

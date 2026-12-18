@@ -21,8 +21,8 @@
 #include "../program/globals.h"
 #include "../program/settings.h"
 #include <QFile>
-#include <QTextStream>
-#include <QMapIterator>
+#include <utility>
+#include "../program/textfile.h"
 #include "../graph/debruijnnode.h"
 #include "../graph/assemblygraph.h"
 #include "blastsearch.h"
@@ -36,62 +36,38 @@ BuildBlastDatabaseWorker::BuildBlastDatabaseWorker(QString makeblastdbCommand) :
     g_blastSearch->m_cancelBuildBlastDatabase = false;
 }
 
-//If the build fails or is cancelled, all_nodes.fasta is removed because the BLAST
-//dialog uses that file to tell whether there is a database.
 void BuildBlastDatabaseWorker::buildBlastDatabase()
 {
-    QFile file(g_blastSearch->tempFilePath("all_nodes.fasta"));
-    file.open(QIODevice::WriteOnly | QIODevice::Text);
-    QTextStream out(&file);
-
-    QMapIterator<QString, DeBruijnNode*> i(g_assemblyGraph->m_deBruijnGraphNodes);
-    while (i.hasNext())
-    {
-        if (g_blastSearch->m_cancelBuildBlastDatabase)
+    // A leftover file from a failed build is not proof of a usable database.
+    g_blastSearch->m_databaseReady = false;
+    const QString filename = g_blastSearch->tempFilePath("all_nodes.fasta");
+    bool hasSequence = false;
+    m_error = saveTextFile(filename, [&](QTextStream &out) {
+        for (DeBruijnNode *node : std::as_const(g_assemblyGraph->m_deBruijnGraphNodes))
         {
-            file.close();
-            file.remove();
-            m_error = "Build cancelled.";
-            emit finishedBuild(m_error);
-            return;
+            if (g_blastSearch->m_cancelBuildBlastDatabase)
+                return;
+            if (!node->sequenceIsMissing())
+                hasSequence = true;
+            out << node->getFasta(true, false, false);
         }
+    });
 
-        i.next();
-        DeBruijnNode * node = i.value();
-        out << node->getFasta(true, false, false);
-    }
-    file.close();
-
-    // Make sure the graph has sequences to BLAST.
-    bool atLeastOneSequence = false;
-    QMapIterator<QString, DeBruijnNode*> j(g_assemblyGraph->m_deBruijnGraphNodes);
-    while (j.hasNext())
-    {
-        j.next();
-        DeBruijnNode * node = j.value();
-        if (!node->sequenceIsMissing())
-        {
-            atLeastOneSequence = true;
-            break;
-        }
-    }
-    if (!atLeastOneSequence)
-    {
-        file.remove();
+    if (m_error.isEmpty() && !hasSequence)
         m_error = "Cannot build the BLAST database as this graph contains no sequences";
-        emit finishedBuild(m_error);
-        return;
+    if (m_error.isEmpty() && !g_blastSearch->m_cancelBuildBlastDatabase)
+    {
+        QProcess makeblastdb;
+        m_error = BlastPrograms::run(makeblastdb, m_makeblastdbCommand, {"-in", filename, "-dbtype", "nucl"},
+                                     g_blastSearch->m_cancelBuildBlastDatabase);
     }
-
-    QStringList makeblastdbArguments = { "-in", file.fileName(), "-dbtype", "nucl" };
-    QProcess makeblastdb;
-    m_error = BlastPrograms::run(makeblastdb, m_makeblastdbCommand, makeblastdbArguments,
-                                 g_blastSearch->m_cancelBuildBlastDatabase);
     if (g_blastSearch->m_cancelBuildBlastDatabase)
         m_error = "Build cancelled.";
 
-    if (m_error != "")
-        file.remove();
+    if (m_error.isEmpty())
+        g_blastSearch->m_databaseReady = true;
+    else
+        QFile::remove(filename);
 
     emit finishedBuild(m_error);
 }

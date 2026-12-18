@@ -83,11 +83,11 @@ BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
         buildBlastDatabase(false);
 
         //Only continue if the database was built.
-        if (QFile::exists(g_blastSearch->tempFilePath("all_nodes.fasta")))
+        if (g_blastSearch->m_databaseReady)
         {
             clearAllQueries();
-            loadBlastQueriesFromFastaFile(autoQuery);
-            runBlastSearches(false);
+            if (loadBlastQueriesFromFastaFile(autoQuery))
+                runBlastSearches(false);
         }
         QMetaObject::invokeMethod(this, "close", Qt::QueuedConnection);
         return;
@@ -105,8 +105,7 @@ BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
 
 
     //If a BLAST database already exists, move to step 2.
-    QFile databaseFile(g_blastSearch->tempFilePath("all_nodes.fasta"));
-    if (databaseFile.exists())
+    if (g_blastSearch->m_databaseReady)
         setUiStep(BLAST_DB_BUILT_BUT_NO_QUERIES);
 
     //If there isn't a BLAST database, clear the entire temporary directory
@@ -118,14 +117,14 @@ BlastSearchDialog::BlastSearchDialog(QWidget *parent, QString autoQuery) :
     }
 
     //If queries already exist, display them and move to step 3.
-    if (g_blastSearch->m_blastQueries.m_queries.size() > 0)
+    if (g_blastSearch->m_databaseReady && g_blastSearch->m_blastQueries.m_queries.size() > 0)
     {
         fillQueriesTable();
         setUiStep(READY_FOR_BLAST_SEARCH);
     }
 
     //If results already exist, display them and move to step 4.
-    if (g_blastSearch->m_allHits.size() > 0)
+    if (g_blastSearch->m_databaseReady && g_blastSearch->m_allHits.size() > 0)
     {
         fillHitsTable();
         setUiStep(BLAST_SEARCH_COMPLETE);
@@ -597,14 +596,14 @@ void BlastSearchDialog::loadBlastQueriesFromFastaFileButtonClicked()
     }
 }
 
-void BlastSearchDialog::loadBlastQueriesFromFastaFile(QString fullFileName)
+bool BlastSearchDialog::loadBlastQueriesFromFastaFile(QString fullFileName)
 {
     MyProgressDialog * progress = new MyProgressDialog(this, "Loading queries...", false);
     progress->setWindowModality(Qt::WindowModal);
     progress->show();
 
-    int queriesLoaded = g_blastSearch->loadBlastQueriesFromFastaFile(fullFileName);
-    if (queriesLoaded > 0)
+    const QString error = g_blastSearch->loadBlastQueriesFromFastaFile(fullFileName);
+    if (error.isEmpty())
     {
         clearBlastHits();
         fillQueriesTable();
@@ -615,8 +614,9 @@ void BlastSearchDialog::loadBlastQueriesFromFastaFile(QString fullFileName)
     progress->close();
     delete progress;
 
-    if (queriesLoaded == 0)
-        QMessageBox::information(this, "No queries loaded", "No queries could be loaded from the specified file.");
+    if (!error.isEmpty())
+        QMessageBox::warning(this, "No queries loaded", error);
+    return error.isEmpty();
 }
 
 

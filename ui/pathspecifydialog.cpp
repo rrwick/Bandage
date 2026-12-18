@@ -22,7 +22,8 @@
 #include "../program/settings.h"
 #include "../graph/assemblygraph.h"
 #include <QClipboard>
-#include <QTextStream>
+#include "../program/textfile.h"
+#include <QMessageBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include "mygraphicsview.h"
@@ -139,11 +140,13 @@ void PathSpecifyDialog::savePathToFile()
 
     if (fullFileName != "") //User did not hit cancel
     {
-        QFile file(fullFileName);
-        file.open(QIODevice::WriteOnly | QIODevice::Text);
-        QTextStream out(&file);
-        out << g_memory->userSpecifiedPath.getFasta();
-        g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
+        const QString error = saveTextFile(fullFileName, [](QTextStream &out) {
+            out << g_memory->userSpecifiedPath.getFasta();
+        });
+        if (error.isEmpty())
+            g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
+        else
+            QMessageBox::warning(this, "Error saving file", error);
     }
 }
 
