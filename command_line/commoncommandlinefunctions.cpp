@@ -18,8 +18,7 @@
 
 #include "commoncommandlinefunctions.h"
 #include "../graph/assemblygraph.h"
-#include <QDir>
-#include "../blast/blastsearch.h"
+#include <QFileInfo>
 #include <QRegularExpression>
 #include "../program/memory.h"
 #include <limits>
@@ -137,7 +136,7 @@ void getSettingsUsage(QStringList * text)
     *text << "BLAST search";
     *text << dashes;
     *text << "--query <fastafile> A FASTA file of either nucleotide or protein sequences to be used as BLAST queries (default: none)";
-    *text << "--blastp <param>    Parameters to be used by blastn and tblastn when conducting a BLAST search in Bandage (default: none). Format BLAST parameters exactly as they would be used for blastn/tblastn on the command line, and enclose them in quotes.";
+    *text << "--blastp <param>    Extra blastn/tblastn parameters (default: none). Pass the whole list as one argument. Use double quotes around values containing spaces. In Bash, try --blastp '-export_search_strategy \"my search.txt\"'";
     *text << "--alfilter <int>    Alignment length filter for BLAST hits. Hits with shorter alignments will be excluded " + getRangeAndDefault(g_settings->blastAlignmentLengthFilter);
     *text << "--qcfilter <float>  Query coverage filter for BLAST hits. Hits with less coverage will be excluded " + getRangeAndDefault(g_settings->blastQueryCoverageFilter);
     *text << "--ifilter <float>   Identity filter for BLAST hits. Hits with less identity will be excluded " + getRangeAndDefault(g_settings->blastIdentityFilter);
@@ -1141,15 +1140,6 @@ void getCommonHelp(QStringList * text)
     *text << "--helpall           View all command line settings";
     *text << "--version           View Bandage version number";
     *text << "";
-}
-
-
-
-bool createBlastTempDirectory()
-{
-    //Running from the command line, it makes more sense to put the temp
-    //directory in the current directory.
-    return g_blastSearch->createTempDirectory(QDir::currentPath());
 }
 
 

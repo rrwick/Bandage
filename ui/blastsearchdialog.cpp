@@ -717,7 +717,7 @@ void BlastSearchDialog::runBlastSearches(bool separateThread)
     if (separateThread)
     {
         m_blastSearchThread = new QThread;
-        RunBlastSearchWorker * runBlastSearchWorker = new RunBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text().simplified());
+        RunBlastSearchWorker * runBlastSearchWorker = new RunBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text());
         runBlastSearchWorker->moveToThread(m_blastSearchThread);
 
         connect(progress, SIGNAL(halt()), this, SLOT(runBlastSearchCancelled()));
@@ -732,7 +732,7 @@ void BlastSearchDialog::runBlastSearches(bool separateThread)
     }
     else
     {
-        RunBlastSearchWorker runBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text().simplified());
+        RunBlastSearchWorker runBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text());
         runBlastSearchWorker.runBlastSearch();
         progress->close();
         delete progress;
@@ -755,7 +755,7 @@ void BlastSearchDialog::runBlastSearchFinished(QString error)
     else
     {
         fillTablesAfterBlastSearch();
-        g_settings->blastSearchParameters = ui->parametersLineEdit->text().simplified();
+        g_settings->blastSearchParameters = ui->parametersLineEdit->text();
         setUiStep(BLAST_SEARCH_COMPLETE);
     }
 
@@ -1027,8 +1027,9 @@ void BlastSearchDialog::setInfoTexts()
 
     ui->enterQueryManuallyInfoText->setInfoText("Click this button to type or paste a single query sequence.");
 
-    ui->parametersInfoText->setInfoText("You may add additional blastn/tblastn parameters here, exactly as they "
-                                        "would be typed at the command line.");
+    ui->parametersInfoText->setInfoText("Enter additional blastn/tblastn parameters here. "
+                                        "Use double quotes around values containing spaces, "
+                                        "e.g. -export_search_strategy \"my search.txt\".");
 
     ui->startBlastSearchInfoText->setInfoText("Click this to conduct search for the above "
                                               "queries on the graph nodes.<br><br>"

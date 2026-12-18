@@ -1473,7 +1473,7 @@ bool MainWindow::ensureBlastTempDirectory()
     if (g_blastSearch->createTempDirectory(QDir::tempPath()))
         return true;
 
-    QMessageBox::warning(this, "Error", "A temporary directory could not be created.  BLAST search functionality will not be available");
+    QMessageBox::warning(this, "Error", BlastSearch::tempDirectoryError());
     return false;
 }
 

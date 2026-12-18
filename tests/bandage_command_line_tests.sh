@@ -154,6 +154,20 @@ printf 'S\tB8go\t*\tLN:i:800\tKC:i:10000\nS\tother\tACGT\tKC:i:12\n' > missing.g
 check 0 "" "" reduce missing.gfa subset --scope aroundnodes --nodes B8go --distance 0
 check 0 $'subset.gfa\t1\t0\t0\t0\t800\t800\t2\t100%\t1\t800\t800\t800\t800\t800\t800\t800\t800\t12.5\t800' "" info subset.gfa --tsv
 
+# BLAST needs a compatible database path even when Bandage uses a relative name.
+mkdir "work dir"
+cd "work dir"
+TMPDIR="$PWD" check 0 "*" "" querypaths "$fixtures/test_query_paths.gfa" "$fixtures/test_query_paths.fasta" paths \
+    --blastp '-export_search_strategy "search  strategy.txt"'
+if [[ -s "search  strategy.txt" ]] && grep -Fq $'query1\t(9501) 1+, 4+ (500)\t1000\t' paths.tsv; then
+    result pass "BLAST search from a spaced path with a quoted filename"
+else
+    result fail "missing BLAST strategy file or expected path"
+fi
+cd "$work"
+check 1 "" "Unmatched double quote in BLAST parameters." reduce test.fastg invalid \
+    --query "$fixtures/test_queries1.fasta" --blastp '-export_search_strategy "unfinished'
+
 expect_error "abc.fastg does not exist" image abc.fastg test.png
 expect_error "the output filename must end in .png, .jpg or .svg" image test.fastg test.abc
 expect_error "could not load test.csv" image test.csv invalid.png

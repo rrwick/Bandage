@@ -106,12 +106,6 @@ int bandageImage(QStringList arguments)
 
     if (blastUsed)
     {
-        if (!createBlastTempDirectory())
-        {
-            err << "Error creating temporary directory for BLAST files" << Qt::endl;
-            return 1;
-        }
-
         QString blastError = g_blastSearch->doAutoBlastSearch();
 
         if (blastError != "")

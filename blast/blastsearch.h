@@ -57,6 +57,7 @@ public:
     static QString getNodeNameFromString(QString nodeString);
     void clearSomeQueries(std::vector<BlastQuery *> queriesToRemove);
     bool createTempDirectory(const QString &parentDirectory);
+    static QString tempDirectoryError();
     QString tempFilePath(const QString &name) const;
     void emptyTempDirectory();
     QString doAutoBlastSearch();

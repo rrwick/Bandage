@@ -117,12 +117,6 @@ int bandageQueryPaths(QStringList arguments)
         return 1;
     out << "done" << Qt::endl;
 
-    if (!createBlastTempDirectory())
-    {
-        err << "Error creating temporary directory for BLAST files" << Qt::endl;
-        return 1;
-    }
-
     out << "(" << QDateTime::currentDateTime().toString("dd MMM yyyy hh:mm:ss") << ") Running BLAST search... " << Qt::flush;
     QString blastError = g_blastSearch->doAutoBlastSearch();
     if (blastError != "")

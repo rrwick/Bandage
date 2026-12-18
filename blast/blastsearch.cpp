@@ -28,6 +28,9 @@
 #include "../graph/debruijnnode.h"
 #include "../program/memory.h"
 #include <math.h>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 void BlastSearch::clearBlastHits()
 {
@@ -177,12 +180,42 @@ void BlastSearch::clearSomeQueries(std::vector<BlastQuery *> queriesToRemove)
 
 
 
+// BLAST can fail on the full database path even when passed relative filenames.
+// Qt uses forward slashes for directory separators, including on Windows.
+static QString blastTempParent(const QString &preferred)
+{
+    const QString temp = QDir::tempPath();
+    for (const QString &path : {preferred, temp})
+        if (!path.contains(' ') && !path.contains('\\'))
+            return path;
+
+#ifdef Q_OS_WIN
+    // A profile name may contain spaces. Short names aren't always available.
+    wchar_t buffer[MAX_PATH];
+    const auto path = QDir::toNativeSeparators(temp).toStdWString();
+    const DWORD size = GetShortPathNameW(path.c_str(), buffer, MAX_PATH);
+    if (!size || size >= MAX_PATH)
+        return {};
+    const QString alias = QDir::fromNativeSeparators(QString::fromWCharArray(buffer));
+    return alias.contains(' ') ? QString() : alias;
+#else
+    return "/tmp";
+#endif
+}
+
 bool BlastSearch::createTempDirectory(const QString &parentDirectory)
 {
     if (m_tempDirectory)
         return true;
 
-    const QString pattern = QDir(parentDirectory).absoluteFilePath("bandage_temp-XXXXXX");
+    const QDir preferred(parentDirectory);
+    if (!preferred.exists())
+        return false;
+    const QString parent = blastTempParent(preferred.absolutePath());
+    if (parent.isEmpty())
+        return false;
+
+    const QString pattern = QDir(parent).absoluteFilePath("bandage_temp-XXXXXX");
     m_tempDirectory.reset(new QTemporaryDir(pattern));
     if (!m_tempDirectory->isValid())
     {
@@ -194,17 +227,18 @@ bool BlastSearch::createTempDirectory(const QString &parentDirectory)
     return true;
 }
 
+QString BlastSearch::tempDirectoryError()
+{
+#ifdef Q_OS_WIN
+    return "Could not create a BLAST temporary directory. Check write permissions and set TMP and TEMP to a folder without spaces.";
+#else
+    return "Could not create a BLAST temporary directory. Check write permissions and set TMPDIR to a path without spaces or backslashes.";
+#endif
+}
+
 QString BlastSearch::tempFilePath(const QString &name) const
 {
-    if (!m_tempDirectory)
-        return QString();
-
-    // Keep command-line BLAST arguments relative, even when the working
-    // directory contains spaces. Cleanup always uses the absolute path.
-    const QString path = m_tempDirectory->filePath(name);
-    if (QFileInfo(m_tempDirectory->path()).absolutePath() == QDir::currentPath())
-        return QDir::current().relativeFilePath(path);
-    return path;
+    return m_tempDirectory ? m_tempDirectory->filePath(name) : QString();
 }
 
 void BlastSearch::emptyTempDirectory()
@@ -228,8 +262,9 @@ static QString missingProgramError(const QString &name)
 //It returns an error string which is empty if all goes well.
 QString BlastSearch::doAutoBlastSearch()
 {
-    if (!m_tempDirectory)
-        return "Error creating temporary directory for BLAST files";
+    // CLI searches prefer the working directory. Reuse an existing directory.
+    if (!createTempDirectory(QDir::currentPath()))
+        return tempDirectoryError();
 
     cleanUp();
 

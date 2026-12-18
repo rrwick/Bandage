@@ -89,6 +89,7 @@ private slots:
 #endif
     void blastLocateMissingTool();
     void blastProgramLaunchFailure();
+    void blastSearch_data();
     void blastSearch();
     void blastTableColours();
     void blastFailedSearch();
@@ -893,10 +894,12 @@ void BandageTests::blastTempDirectory()
         search.cleanUp();
         QVERIFY(sentinel.exists());
 
-        QVERIFY(search.createTempDirectory(parent.path()));
+        QVERIFY(search.createTempDirectory(QDir::toNativeSeparators(parent.path())));
         QFile file(search.tempFilePath("all_nodes.fasta"));
         directory = QFileInfo(file).absolutePath();
-        QCOMPARE(QFileInfo(directory).absolutePath(), parent.path());
+        if (!parent.path().contains(' ') && !parent.path().contains('\\'))
+            QCOMPARE(QFileInfo(directory).absolutePath(), parent.path());
+        QVERIFY(!directory.contains(' ') && !directory.contains('\\'));
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.close();
         search.cleanUp();
@@ -1152,12 +1155,26 @@ void BandageTests::blastProgramLaunchFailure()
     QVERIFY(message.contains(QDir::toNativeSeparators(path)));
 }
 
+void BandageTests::blastSearch_data()
+{
+    QTest::addColumn<QString>("parentName");
+    QTest::newRow("ordinary") << QString("ordinary");
+    QTest::newRow("spaces") << QString("Student Van Doe");
+#ifdef Q_OS_UNIX
+    QTest::newRow("backslash") << QString("STUDENT\\janedoe");
+#endif
+}
+
 void BandageTests::blastSearch()
 {
+    QFETCH(QString, parentName);
+    QTemporaryDir parent(QDir::temp().filePath(parentName + "-XXXXXX"));
+    QVERIFY(parent.isValid());
     createGlobals();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(testDirectory + "test.fastg"));
     g_settings->blastQueryFilename = testDirectory + "test_queries1.fasta";
-    QVERIFY(g_blastSearch->createTempDirectory(QDir::tempPath()));
+    QVERIFY(g_blastSearch->createTempDirectory(parent.path()));
+    const QString directory = QFileInfo(g_blastSearch->tempFilePath("all_nodes.fasta")).absolutePath();
 
     QCOMPARE(g_blastSearch->doAutoBlastSearch(), QString());
 
@@ -1192,6 +1209,9 @@ void BandageTests::blastSearch()
     QCOMPARE(one_mismatchHit->m_percentIdentity < 100.0, true);
     QCOMPARE(one_insertionHit->m_percentIdentity < 100.0, true);
     QCOMPARE(one_deletionHit->m_percentIdentity < 100.0, true);
+    g_blastSearch.reset();
+    QVERIFY(!QDir(directory).exists());
+    QVERIFY(QDir(parent.path()).exists());
 }
 
 
@@ -1303,12 +1323,18 @@ void BandageTests::blastFailedSearch()
     QCOMPARE(resultsBehindMessage, noResults);
     QCOMPARE(shownResults(), noResults);
 
-    //A successful retry should bring back the original results.
+    //A successful retry should preserve spaces inside a quoted filename.
     errorMessage.clear();
-    parameters->clear();
+    QTemporaryDir output;
+    QVERIFY(output.isValid());
+    const QString filename = output.filePath("search  strategy.txt");
+    const QString options = "-export_search_strategy \"" + filename + "\"";
+    parameters->setText(options);
     run->click();
     QTRY_VERIFY_WITH_TIMEOUT(run->isEnabled(), 30000);
     QCOMPARE(errorMessage, QString());
+    QVERIFY(QFileInfo(filename).size() > 0);
+    QCOMPARE(g_settings->blastSearchParameters, options);
     QCOMPARE(g_blastSearch->m_allHits.size(), hitCount);
     QCOMPARE(hits->rowCount(), hitCount);
     QCOMPARE(blastQueries.getQueryPathCount(), pathCount);

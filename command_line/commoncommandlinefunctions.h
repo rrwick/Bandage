@@ -71,8 +71,6 @@ void parseSettings(QStringList arguments);
 void getCommonHelp(QStringList * text);
 void getSettingsUsage(QStringList *text);
 
-bool createBlastTempDirectory();
-
 QString getElapsedTime(QDateTime start, QDateTime end);
 
 void getGraphScopeOptions(QStringList * text);

@@ -23,8 +23,13 @@
 
 
 RunBlastSearchWorker::RunBlastSearchWorker(QString blastnCommand, QString tblastnCommand, QString parameters) :
-    m_blastnCommand(blastnCommand), m_tblastnCommand(tblastnCommand), m_parameters(parameters)
+    m_blastnCommand(blastnCommand), m_tblastnCommand(tblastnCommand),
+    m_parameters(QProcess::splitCommand(parameters))
 {
+    // splitCommand accepts an unclosed quote. Triple quotes denote a literal quote.
+    if (parameters.remove("\"\"\"").count('"') % 2 != 0)
+        m_error = "Unmatched double quote in BLAST parameters.";
+
     //This is done here, not when the search begins, so the user can cancel
     //before the worker's thread gets going.
     g_blastSearch->m_cancelRunBlastSearch = false;
@@ -33,7 +38,7 @@ RunBlastSearchWorker::RunBlastSearchWorker(QString blastnCommand, QString tblast
 
 void RunBlastSearchWorker::runBlastSearch()
 {
-    if (g_blastSearch->m_blastQueries.getQueryCount(NUCLEOTIDE) > 0)
+    if (m_error.isEmpty() && g_blastSearch->m_blastQueries.getQueryCount(NUCLEOTIDE) > 0)
         runOneBlastSearch(NUCLEOTIDE);
 
     if (m_error.isEmpty() && !g_blastSearch->m_cancelRunBlastSearch &&
@@ -73,7 +78,7 @@ void RunBlastSearchWorker::runOneBlastSearch(SequenceType sequenceType)
     }
     blastCommandArguments << "-db" << g_blastSearch->tempFilePath("all_nodes.fasta");
     blastCommandArguments << "-outfmt" << "6";
-    blastCommandArguments += m_parameters.split(" ", Qt::SkipEmptyParts);
+    blastCommandArguments += m_parameters;
 
     QProcess blast;
     m_error = BlastPrograms::run(blast, blastCommand, blastCommandArguments,
