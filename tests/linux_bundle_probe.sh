@@ -11,7 +11,8 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 ulimit -c 0
 failed=0
 cat /etc/os-release
-ldd --version | head -n1
+# Read the whole banner so ldd can't get SIGPIPE under pipefail.
+ldd --version | sed -n '1p'
 
 # Include plugins that are never loaded by headless commands, e.g. XCB.
 for file in "$root/bin/Bandage" "$root"/lib/* "$root"/plugins/*/*.so; do

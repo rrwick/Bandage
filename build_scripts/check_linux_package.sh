@@ -62,7 +62,7 @@ echo '::endgroup::'
 # even if all tests pass after adding ImageMagick and BLAST+.
 echo '::group::Full headless regression suite'
 if [[ $image == fedora:* ]]; then
-    "${install[@]}" ImageMagick libgomp 'libbz2.so.1()(64bit)'
+    "${install[@]}" ImageMagick diffutils libgomp 'libbz2.so.1()(64bit)'
     blast=ncbi-blast-2.16.0+-x64-linux.tar.gz
     digest=b0b13098c901d23b324ad1700e7471bb7408a7f7f517d74d5faad711be76e8f4
     curl -fsSL --retry 3 "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.16.0/$blast" -o "$work/$blast"
