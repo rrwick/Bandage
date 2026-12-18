@@ -149,6 +149,11 @@ check_preserves_files 0 $'test.fastg\t44\t59\t77\t77\t214441\t211053\t0\t0%\t1\t
 check_preserves_files 0 "" "" reduce test.fastg "reduced graph" --scope aroundnodes --nodes 1 --distance 0
 check 0 $'reduced graph.gfa\t1\t0\t0\t0\t6070\t6070\t2\t100%\t1\t6070\t6070\t6070\t6070\t6070\t6070\t6070\t6070\t43.3433\t6070' "" info "reduced graph.gfa" --tsv
 
+# A missing sequence is written as '*'. Its declared length determines the depth.
+printf 'S\tB8go\t*\tLN:i:800\tKC:i:10000\nS\tother\tACGT\tKC:i:12\n' > missing.gfa
+check 0 "" "" reduce missing.gfa subset --scope aroundnodes --nodes B8go --distance 0
+check 0 $'subset.gfa\t1\t0\t0\t0\t800\t800\t2\t100%\t1\t800\t800\t800\t800\t800\t800\t800\t800\t12.5\t800' "" info subset.gfa --tsv
+
 expect_error "abc.fastg does not exist" image abc.fastg test.png
 expect_error "the output filename must end in .png, .jpg or .svg" image test.fastg test.abc
 expect_error "could not load test.csv" image test.csv invalid.png

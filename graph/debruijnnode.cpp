@@ -362,24 +362,22 @@ QByteArray DeBruijnNode::getFasta(bool sign, bool newLines, bool evenIfEmpty) co
 
 QByteArray DeBruijnNode::getGfaSegmentLine(QString depthTag) const
 {
-    QByteArray gfaSequence = getSequenceForGfa();
+    const QByteArray gfaSequence = getSequenceForGfa();
+    // The '*' placeholder carries no length. Velvet sequences also include a k-1 extension.
+    const int length = getFullLength();
 
     QByteArray gfaSegmentLine = "S";
     gfaSegmentLine += "\t" + getNameWithoutSign().toUtf8();
     gfaSegmentLine += "\t" + gfaSequence;
-    gfaSegmentLine += "\tLN:i:" + QString::number(gfaSequence.length()).toUtf8();
+    gfaSegmentLine += "\tLN:i:" + QByteArray::number(length);
 
     //We use the depthTag to guide how we save the node depth.
     //If it is empty, that implies that the loaded graph did not have depth
     //information and so we don't save depth.
     if (depthTag == "DP")
         gfaSegmentLine += "\tDP:f:" + QString::number(getDepth()).toUtf8();
-    else if (depthTag == "KC")
-        gfaSegmentLine += "\tKC:i:" + QString::number(int(getDepth() * gfaSequence.length() + 0.5)).toUtf8();
-    else if (depthTag == "RC")
-        gfaSegmentLine += "\tRC:i:" + QString::number(int(getDepth() * gfaSequence.length() + 0.5)).toUtf8();
-    else if (depthTag == "FC")
-        gfaSegmentLine += "\tFC:i:" + QString::number(int(getDepth() * gfaSequence.length() + 0.5)).toUtf8();
+    else if (depthTag == "KC" || depthTag == "RC" || depthTag == "FC")
+        gfaSegmentLine += "\t" + depthTag.toUtf8() + ":i:" + QByteArray::number(int(getDepth() * length + 0.5));
 
     //If the user has included custom labels or colours, include those.
     if (!m_customLabel.isEmpty())

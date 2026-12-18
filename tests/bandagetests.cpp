@@ -112,6 +112,8 @@ private slots:
     void graphEdits();
     void velvetToGfa();
     void spadesToGfa();
+    void saveGfaWithoutSequence_data();
+    void saveGfaWithoutSequence();
     void mergeNodesOnGfa();
     void changeNodeNames();
     void changeNodeDepths();
@@ -2538,6 +2540,37 @@ void BandageTests::spadesToGfa()
     QCOMPARE(fastgLongestContig, gfaLongestContig);
     QCOMPARE(fastgTestPath1Sequence, gfaTestPath1Sequence);
     QCOMPARE(fastgTestPath2Sequence, gfaTestPath2Sequence);
+}
+
+
+void BandageTests::saveGfaWithoutSequence_data()
+{
+    QTest::addColumn<QByteArray>("depthTag");
+    QTest::newRow("no depth") << QByteArray();
+    QTest::newRow("depth") << QByteArray("\tDP:f:12.5");
+    QTest::newRow("k-mer count") << QByteArray("\tKC:i:10000");
+    QTest::newRow("read count") << QByteArray("\tRC:i:10000");
+    QTest::newRow("fragment count") << QByteArray("\tFC:i:10000");
+}
+
+
+void BandageTests::saveGfaWithoutSequence()
+{
+    QFETCH(QByteArray, depthTag);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QByteArray segment = "S\tB8go\t*\tLN:i:800" + depthTag + "\n";
+    QFile input(dir.filePath("input.gfa"));
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write(segment), segment.size());
+    input.close();
+
+    createGlobals();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(input.fileName()));
+    QFile output(dir.filePath("output.gfa"));
+    QVERIFY(g_assemblyGraph->saveEntireGraphToGfa(output.fileName()));
+    QVERIFY(output.open(QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE(output.readAll(), segment);
 }
 
 
