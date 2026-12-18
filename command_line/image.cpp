@@ -22,6 +22,7 @@
 #include "../ui/mygraphicsscene.h"
 #include "../ui/mygraphicsview.h"
 #include "../graph/assemblygraph.h"
+#include <QFontMetrics>
 #include <vector>
 #include "../program/settings.h"
 #include "../program/imagewriter.h"
@@ -150,6 +151,17 @@ int bandageImage(QStringList arguments)
     if (errorMessage != "")
     {
         err << errorMessage << Qt::endl;
+        return 1;
+    }
+
+    // Without a usable font Qt can silently draw a solid rectangle for every
+    // character. Fontconfig can still list generic families in this case.
+    const bool needsLabels = g_settings->displayNodeNames || g_settings->displayNodeLengths ||
+            g_settings->displayNodeDepth || (g_settings->displayBlastHits && !g_blastSearch->m_allHits.isEmpty());
+    if (needsLabels && !QFontMetrics(g_settings->labelFont).inFont('B'))
+    {
+        err << "Bandage error: No usable font for image labels. "
+               "Install a font such as DejaVu Sans and check the Qt platform plugin." << Qt::endl;
         return 1;
     }
 

@@ -27,7 +27,14 @@ QT_QPA_PLATFORM=offscreen bash tests/bandage_command_line_tests.sh build/Bandage
 # Linux
 QT_QPA_PLATFORM=offscreen build/BandageTests/BandageTests
 QT_QPA_PLATFORM=offscreen bash tests/bandage_command_line_tests.sh build/Bandage/Bandage
+bash tests/bandage_headless_tests.sh build/Bandage/Bandage
 ```
+
+The extra Linux script clears the display variables and `QT_QPA_PLATFORM` to
+test automatic headless startup. Run it without Xvfb. It uses Qt's offscreen
+and minimal plugins, a system font such as DejaVu Sans, GNU `timeout` and
+ImageMagick (`magick` or `convert`). It checks actual glyph shapes, including
+the failure case where Qt would otherwise render solid rectangles.
 
 On Windows, see the [build and test workflow](../.github/workflows/build-and-test.yml)
 for the MSVC build commands. Run the CLI script with Git Bash and pass it the

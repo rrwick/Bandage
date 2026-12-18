@@ -83,17 +83,38 @@ int main(int argc, char *argv[])
             first = arguments[0];
     }
 
-    // Create the application. Some ways of running Bandage require the normal platform while other command line only
-    // ways use the minimal platform. Frustratingly, Bandage image cannot render text properly with the minimal
-    // platform, so we need to use the full platform if Bandage image is run with text labels.
-    bool imageWithText = (first.toLower() == "image") &&
-                         (arguments.contains("--names") || arguments.contains("--lengths") ||
-                          arguments.contains("--depth") || arguments.contains("--blasthits"));
-    bool guiNeeded = (first == "") || first.startsWith("-") || (first.toLower() == "load") || imageWithText;
-    if (checkForHelp(arguments) || checkForHelpAll(arguments))
-        guiNeeded = false;
-    if (!guiNeeded)
-        qputenv("QT_QPA_PLATFORM", QByteArrayLiteral("minimal"));
+    // QApplication initialises the platform plugin, even if no window is shown.
+    if (checkForVersion(arguments))
+    {
+        QTextStream(stdout) << "Version: " << APP_VERSION << Qt::endl;
+        return 0;
+    }
+
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+    {
+        const bool help = checkForHelp(arguments) || checkForHelpAll(arguments);
+        const bool gui = !help && (first.isEmpty() || first.startsWith("-") || first.toLower() == "load");
+#ifdef Q_OS_LINUX
+        // Offscreen supports fonts and works even with stale SSH display settings.
+        if (!gui)
+            qputenv("QT_QPA_PLATFORM", "offscreen");
+        else if (qEnvironmentVariableIsEmpty("DISPLAY") &&
+                 qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY") &&
+                 qEnvironmentVariableIsEmpty("WAYLAND_SOCKET"))
+        {
+            QTextStream(stderr) << "Bandage error: The GUI requires a display. "
+                                   "Run Bandage --help for command-line options." << Qt::endl;
+            return 1;
+        }
+#else
+        // Keep native font metrics for labelled images on macOS and Windows.
+        const bool imageWithText = first.toLower() == "image" &&
+                (arguments.contains("--names") || arguments.contains("--lengths") ||
+                 arguments.contains("--depth") || arguments.contains("--blasthits"));
+        if (!gui && (help || !imageWithText))
+            qputenv("QT_QPA_PLATFORM", "minimal");
+#endif
+    }
     new QApplication(argc, argv);
 
     //Create the important global objects.
@@ -106,10 +127,8 @@ int main(int argc, char *argv[])
     //Save the terminal width (useful for displaying help text neatly).
     #ifndef Q_OS_WIN32
     struct winsize ws;
-    ioctl(0, TIOCGWINSZ, &ws);
-    g_memory->terminalWidth = ws.ws_col;
-    if (g_memory->terminalWidth < 50) g_memory->terminalWidth = 50;
-    if (g_memory->terminalWidth > 300) g_memory->terminalWidth = 300;
+    if (ioctl(0, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0)
+        g_memory->terminalWidth = qBound(50, int(ws.ws_col), 300);
     #endif //Q_OS_WIN32
 
     QApplication::setApplicationName("Bandage");
@@ -121,11 +140,6 @@ int main(int argc, char *argv[])
     //If the first argument was a recognised command, move to that command's function.
     if (arguments.size() > 0)
     {
-        if (checkForVersion(arguments))
-        {
-            out << "Version: " << QApplication::applicationVersion() << Qt::endl;
-            return 0;
-        }
         if (first.toLower() == "load")
         {
             arguments.pop_front();

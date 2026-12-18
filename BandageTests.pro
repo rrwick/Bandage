@@ -276,7 +276,8 @@ win32:RC_FILE = images/myapp.rc
 
 macx:ICON = images/application.icns
 
-# Each target platform needs the native platform as well as Qt's minimal platform.
+# Include the native and command-line platforms in static builds.
 win32: QTPLUGIN.platforms += qwindows qminimal
 unix:!macx: QTPLUGIN.platforms += qxcb qminimal
+linux: QTPLUGIN.platforms += qoffscreen
 macx: QTPLUGIN.platforms += qcocoa qminimal
