@@ -1,0 +1,80 @@
+name: Linux packaging check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev patchelf
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          arch: linux_gcc_64
+
+      - name: Build and package Bandage
+        run: |
+          test "$(uname -m)" = x86_64
+          qmake -v
+          mkdir build
+          (cd build && qmake ../Bandage.pro CONFIG+=release && make -j3)
+          bash build_scripts/package_linux.sh build/Bandage dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: experimental-linux-x86_64
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
+  check:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu-24.04
+            image: ubuntu:24.04
+          - name: debian-13
+            image: debian:13-slim
+          - name: debian-12
+            image: debian:12-slim
+          - name: fedora-44
+            image: fedora:44
+    name: Check / ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: experimental-linux-x86_64
+          path: dist
+
+      - name: Test the unpacked archive without a display
+        run: bash build_scripts/check_linux_package.sh "${{ matrix.image }}" dist results
+
+      - name: Keep diagnostics and images even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: packaging-check-${{ matrix.name }}
+          path: results/
+          retention-days: 3

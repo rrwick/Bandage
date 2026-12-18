@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Package a release build using the same Qt kit that built it.
+set -euo pipefail
+export LC_ALL=C
+repo=$(cd "$(dirname "$0")/.." && pwd)
+app=${1:?Usage: package_linux.sh /path/to/Bandage output-directory}
+out=${2:?Missing output directory}
+qmake=${QMAKE:-qmake}
+qtlib=$("$qmake" -query QT_INSTALL_LIBS)
+plugins=$("$qmake" -query QT_INSTALL_PLUGINS)
+prefix=$("$qmake" -query QT_INSTALL_PREFIX)
+version=$("$qmake" -query QT_VERSION)
+revision=${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}
+name=Bandage-linux-$(uname -m)
+archive=$name-experimental-${revision:0:12}.tar.gz
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+root=$work/$name
+mkdir -p "$root"/{bin,lib,licences} "$out"
+install -m755 "$app" "$root/bin/Bandage"
+cp "$repo/COPYING" "$root/licences/Bandage-GPL-3.0.txt"
+for module in qtbase qtsvg qtwayland; do
+    notice=$prefix/sbom/$module-$version.spdx
+    if [[ -f $notice ]]; then cp "$notice" "$root/licences/"; fi
+done
+
+cat >"$root/Bandage" <<'EOF'
+#!/bin/sh
+set -eu
+root=$(dirname "$(readlink -f "$0")")
+unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+exec "$root/bin/Bandage" "$@"
+EOF
+chmod +x "$root/Bandage"
+printf '[Paths]\nPrefix=..\nPlugins=plugins\n' >"$root/bin/qt.conf"
+
+# These are loaded at runtime and cannot be inferred from the executable.
+shopt -s nullglob
+for plugin in "$plugins"/platforms/libq{offscreen,minimal,xcb}.so \
+              "$plugins"/imageformats/libqjpeg.so \
+              "$plugins"/platforms/libqwayland*.so \
+              "$plugins"/{wayland*,xcbglintegrations}/*.so; do
+    install -Dm755 "$plugin" "$root/plugins/${plugin#"$plugins"/}"
+done
+
+# Follow DT_NEEDED from the executable and every plugin, including indirect
+# dependencies. Copy Qt and its matching ICU only. Leave libc, drivers and
+# other system libraries to the distribution. Use RUNPATH on each object so
+# BLAST subprocesses do not inherit a modified LD_LIBRARY_PATH.
+objects=("$root/bin/Bandage" "$root"/plugins/*/*.so)
+for ((i=0; i<${#objects[@]}; ++i)); do
+    file=${objects[i]}
+    # The dynamic linker expands $ORIGIN at runtime.
+    # shellcheck disable=SC2016
+    case ${file#"$root"/} in
+        bin/*)     rpath='$ORIGIN/../lib' ;;
+        plugins/*) rpath='$ORIGIN/../../lib' ;;
+        lib/*)     rpath='$ORIGIN' ;;
+    esac
+    patchelf --set-rpath "$rpath" "$file"
+    needed=$(patchelf --print-needed "$file")
+    for soname in $needed; do
+        case $soname in
+            libQt6*.so.*|libicu*.so.*)
+                if [[ ! -e $root/lib/$soname ]]; then
+                    install -m755 "$qtlib/$soname" "$root/lib/$soname"
+                    objects+=("$root/lib/$soname")
+                fi ;;
+        esac
+    done
+done
+
+# Record the highest required symbol versions per object, excluding versions
+# defined by the object itself. A plugin can need a newer ABI than Bandage.
+{
+    echo "Experimental Linux packaging check. Revision $revision"
+    echo "Runner ${ImageOS:-local} ${ImageVersion:-} ($(uname -m))"
+    echo "Qt $version"
+    c++ --version | head -n1
+    getconf GNU_LIBC_VERSION
+    for file in "${objects[@]}"; do
+        printf '%s ' "${file#"$root"/}"
+        readelf --version-info "$file" |
+            sed -n '/Version needs section/,$s/.*Name: \(\(GLIBC\|GLIBCXX\|CXXABI\)_[0-9.]*\).*/\1/p' |
+            sort -Vu | awk -F_ '{v[$1]=$0} END {print v["GLIBC"],v["GLIBCXX"],v["CXXABI"]}'
+    done
+} | tee "$root/build-info.txt" "$out/build-info.txt"
+
+tar -czf "$out/$archive" -C "$work" "$name"
+(cd "$out" && sha256sum "$archive" | tee SHA256SUMS)
