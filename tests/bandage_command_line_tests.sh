@@ -197,7 +197,7 @@ printf '>NODE_1_length_4_cov_1;\nACGT\n>;\n' > invalid.fastg
 expect_error "could not load invalid.fastg: Missing FASTG node name." info invalid.fastg
 printf '\n>short\nACGT\n' > short.fa
 check 0 "*" "" querypaths "$graph" short.fa short
-if [[ $(wc -l <short.tsv) == 1 ]] && grep -Eq 'Total BLAST queries: +1' stdout; then
+if [[ $(wc -l <short.tsv) -eq 1 ]] && grep -Eq 'Total BLAST queries: +1' stdout; then
     result pass "one valid query with no matches"
 else
     result fail "expected one query and an empty results table"
