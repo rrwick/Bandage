@@ -17,14 +17,14 @@
 
 
 #include "imagewriter.h"
+#include "batchedsvggenerator.h"
 #include <QFileInfo>
 #include <QImageWriter>
 #include <QPainter>
 #include <QSaveFile>
-#include <QSvgGenerator>
 
-// QSaveFile can report a short write without setting an error. The SVG
-// generator doesn't pass that failure back to QPainter, so record it here.
+// QSaveFile can report a short write without setting an error. Record
+// it here so all image formats report the reason and discard the file.
 class ImageSaveFile : public QSaveFile
 {
 public:
@@ -48,10 +48,7 @@ QString writeGraphImage(const QString & filename, const QSize & size, bool svg,
 {
     ImageSaveFile file(filename);
     // Check the actual byte count in writeData, before any buffered flush.
-    auto mode = QIODevice::WriteOnly | QIODevice::Unbuffered;
-    if (svg)
-        mode |= QIODevice::Text;
-    if (!file.open(mode))
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Unbuffered))
         return file.errorString();
 
     auto paint = [&](QPaintDevice * device)
@@ -68,12 +65,12 @@ QString writeGraphImage(const QString & filename, const QSize & size, bool svg,
 
     if (svg)
     {
-        QSvgGenerator generator;
+        BatchedSvgGenerator generator;
         generator.setOutputDevice(&file);
         generator.setSize(size);
         generator.setViewBox(QRect(QPoint(), size));
         if (!paint(&generator))
-            return "Could not render the SVG image.";
+            return file.error() == QFileDevice::NoError ? "Could not render the SVG image." : file.errorString();
     }
     else
     {

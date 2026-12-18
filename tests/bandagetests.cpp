@@ -17,20 +17,26 @@
 
 
 #include <QtTest/QtTest>
+#include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QSvgGenerator>
 #include <QTableWidget>
 #include <QWindow>
 #include <QDebug>
 #include "ogdf/basic/Graph.h"
 #include "ogdf/basic/GraphAttributes.h"
 #include "../graph/assemblygraph.h"
+#include "../program/batchedsvggenerator.h"
+#include "../program/imagewriter.h"
 #include "../program/settings.h"
 #include "../blast/blastsearch.h"
 #include "../blast/blastprograms.h"
@@ -70,6 +76,9 @@ private slots:
     void csvImportFailure();
     void imageSaveFailure_data();
     void imageSaveFailure();
+    void svgBatches();
+    void svgBatchFailure();
+    void svgBatchShortWrite();
     void oversizedImageExport_data();
     void oversizedImageExport();
     void blastTempDirectory();
@@ -692,6 +701,114 @@ void BandageTests::imageSaveFailure()
     }
     else
         QVERIFY(!QImage(path).isNull());
+}
+
+// Exercise several batches without needing a large graph or a particular font.
+static void drawSvgPaths(QPainter * painter)
+{
+    QPainterPath path;
+    for (int i = 0; i < 100; ++i)
+        path.cubicTo(i, 4, i + 0.5, 9, i + 1, 0);
+    path.closeSubpath();
+
+    painter->save();
+    painter->setClipRect(0, 0, 90, 90);
+    painter->rotate(15);
+    for (int i = 0; i < 500; ++i)
+    {
+        painter->translate(0, 0.1);
+        painter->setPen(QPen(Qt::blue, i % 2));
+        painter->drawPath(path);
+        painter->fillPath(path, QColor(180, 0, 0, 80));
+    }
+    painter->restore();
+}
+
+void BandageTests::svgBatches()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    const QSize size(120, 100);
+    const QRect bounds(QPoint(), size);
+
+    // The same drawing via Qt's ordinary, single-document SVG generator.
+    QBuffer reference;
+    QVERIFY(reference.open(QIODevice::WriteOnly | QIODevice::Text));
+    QSvgGenerator generator;
+    generator.setOutputDevice(&reference);
+    generator.setSize(size);
+    generator.setViewBox(bounds);
+    QPainter painter;
+    QVERIFY(painter.begin(&generator));
+    painter.fillRect(bounds, Qt::white);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setRenderHint(QPainter::TextAntialiasing);
+    drawSvgPaths(&painter);
+    QVERIFY(painter.end());
+
+    const QString path = folder.filePath("graph.svg");
+    qint64 bytesDuringRender = 0;
+    const QString error = writeGraphImage(path, size, true, [&](QPainter * p)
+    {
+        drawSvgPaths(p);
+        bytesDuringRender = static_cast<QSvgGenerator *>(p->device())->outputDevice()->pos();
+    });
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), reference.data());
+    QVERIFY(bytesDuringRender > 0);
+    QVERIFY(bytesDuringRender < file.size());
+}
+
+void BandageTests::svgBatchFailure()
+{
+    QTemporaryDir folder;
+    QVERIFY(folder.isValid());
+    QFile file(folder.filePath("graph.svg"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("original"), 8);
+    file.close();
+
+    // Gradients add document-local definitions that cannot be safely spliced
+    // into an SVG whose header has already been written.
+    const QString error = writeGraphImage(file.fileName(), QSize(120, 100), true, [](QPainter * p)
+    {
+        drawSvgPaths(p);
+        QLinearGradient gradient(0, 0, 100, 100);
+        gradient.setColorAt(0, Qt::red);
+        gradient.setColorAt(1, Qt::blue);
+        p->fillRect(0, 0, 100, 100, gradient);
+    });
+    QVERIFY(!error.isEmpty());
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), QByteArray("original"));
+    QCOMPARE(QDir(folder.path()).entryList(QDir::Files | QDir::Hidden), QStringList{"graph.svg"});
+}
+
+void BandageTests::svgBatchShortWrite()
+{
+    // The first batch succeeds. A short write on the second must stop
+    // further output and propagate through QPainter::end().
+    class ShortWriteBuffer : public QBuffer
+    {
+    public:
+        int writes = 0;
+        qint64 writeData(const char * data, qint64 length) override
+        {
+            ++writes;
+            return QBuffer::writeData(data, writes == 2 ? length - 1 : length);
+        }
+    } buffer;
+    QVERIFY(buffer.open(QIODevice::WriteOnly));
+    BatchedSvgGenerator generator;
+    generator.setOutputDevice(&buffer);
+    generator.setSize(QSize(120, 100));
+    QPainter painter;
+    QVERIFY(painter.begin(&generator));
+    drawSvgPaths(&painter);
+    QVERIFY(!painter.end());
+    QCOMPARE(buffer.writes, 2);
 }
 
 void BandageTests::oversizedImageExport_data()
