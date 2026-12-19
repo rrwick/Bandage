@@ -355,8 +355,42 @@ void AssemblyGraph::clearAllBlastHitPointers()
     }
 }
 
-void AssemblyGraph::determineGraphInfo()
+
+class AssemblyGraph::LoadEventTimer
 {
+public:
+    //Let the loading dialog paint immediately, then process events at most
+    //about once per frame. Doing this on every line can dominate load time.
+    void processEventsIfDue()
+    {
+        if (timer.isValid() && timer.elapsed() < 16)
+            return;
+
+        QApplication::processEvents();
+        timer.start();
+    }
+
+    //In tight loops even reading the clock on every item is expensive.
+    void processEventsInBatches()
+    {
+        if (++itemsSinceCheck == 256)
+        {
+            itemsSinceCheck = 0;
+            processEventsIfDue();
+        }
+    }
+
+private:
+    QElapsedTimer timer;
+    int itemsSinceCheck = 0;
+};
+
+
+void AssemblyGraph::determineGraphInfo(bool loading)
+{
+    //Only yield during a modal load. Edits must finish before another edit
+    //can start.
+    LoadEventTimer eventTimer;
     m_shortestContig = std::numeric_limits<long long>::max();
     m_longestContig = 0;
     int nodeCount = 0;
@@ -366,6 +400,8 @@ void AssemblyGraph::determineGraphInfo()
     QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
     while (i.hasNext())
     {
+        if (loading)
+            eventTimer.processEventsInBatches();
         i.next();
         long long nodeLength = i.value()->getLength();
 
@@ -390,17 +426,24 @@ void AssemblyGraph::determineGraphInfo()
     QMapIterator<QPair<DeBruijnNode*, DeBruijnNode*>, DeBruijnEdge*> j(m_deBruijnGraphEdges);
     while (j.hasNext())
     {
+        if (loading)
+            eventTimer.processEventsInBatches();
         j.next();
         DeBruijnEdge * edge = j.value();
         if (edge->isPositiveEdge())
             ++edgeCount;
     }
 
+    if (loading)
+        eventTimer.processEventsIfDue();
+
     m_nodeCount = nodeCount;
     m_edgeCount = edgeCount;
     m_totalLength = totalLength;
     m_meanDepth = getMeanDepth();
 
+    if (loading)
+        eventTimer.processEventsIfDue();
     std::sort(nodeDepths.begin(), nodeDepths.end());
 
     double firstQuartileIndex = (nodeDepths.size() - 1) / 4.0;
@@ -460,22 +503,6 @@ void AssemblyGraph::clearGraphInfo()
 }
 
 
-
-
-
-
-//Let the loading dialog paint immediately, then process events at most
-//about once per frame. Doing this on every line can dominate load time.
-static void processLoadEvents(QElapsedTimer &timer)
-{
-    if (timer.isValid() && timer.elapsed() < 16)
-        return;
-
-    QApplication::processEvents();
-    timer.start();
-}
-
-
 void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
 {
     m_graphFileType = LAST_GRAPH;
@@ -488,11 +515,11 @@ void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
         if (!inputFile.open(QIODevice::ReadOnly))
             throw inputFile.errorString();
 
-        QElapsedTimer eventTimer;
+        LoadEventTimer eventTimer;
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
-            processLoadEvents(eventTimer);
+            eventTimer.processEventsIfDue();
             QString line = in.readLine();
 
             if (firstLine)
@@ -595,7 +622,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
     *customColours = false;
     *bandageOptionsError = "";
 
-    QElapsedTimer eventTimer;
+    LoadEventTimer eventTimer;
     {
         QFile inputFile(fullFileName);
         if (!inputFile.open(QIODevice::ReadOnly))
@@ -610,7 +637,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
 
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError) {
-            processLoadEvents(eventTimer);
+            eventTimer.processEventsIfDue();
             QString line = in.readLine();
 
             QStringList lineParts = line.split('\t');
@@ -804,17 +831,13 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
             throw inputFile.errorString();
 
         //Pair up reverse complements, creating them if necessary.
-        QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-        while (i.hasNext()) {
-            i.next();
-            DeBruijnNode * node = i.value();
-            makeReverseComplementNodeIfNecessary(node);
-        }
-        pointEachNodeToItsReverseComplement();
+        makeMissingReverseComplementNodes(eventTimer);
+        pointEachNodeToItsReverseComplement(eventTimer);
 
         //Add any custom colours or labels that were loaded.
         QMapIterator<QString, QColor> j(colours);
         while (j.hasNext()) {
+            eventTimer.processEventsInBatches();
             j.next();
             QString nodeName = j.key();
             if (m_deBruijnGraphNodes.contains(nodeName))
@@ -822,6 +845,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
         }
         QMapIterator<QString, QString> k(labels);
         while (k.hasNext()) {
+            eventTimer.processEventsInBatches();
             k.next();
             QString nodeName = k.key();
             if (m_deBruijnGraphNodes.contains(nodeName))
@@ -830,6 +854,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
 
         //Create all of the edges.
         for (size_t i = 0; i < edgeStartingNodeNames.size(); ++i) {
+            eventTimer.processEventsInBatches();
             QString node1Name = edgeStartingNodeNames[i];
             QString node2Name = edgeEndingNodeNames[i];
             int overlap = edgeOverlaps[i];
@@ -853,6 +878,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
             QMap<QString, long long> baseCounts;
             QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
             while (i.hasNext()) {
+                eventTimer.processEventsInBatches();
                 i.next();
                 DeBruijnNode * node = i.value();
                 if (node->isPositiveNode())
@@ -861,7 +887,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
 
             QTextStream in(&readToTigFile);
             while (!in.atEnd() && readToTigFile.error() == QFileDevice::NoError) {
-                processLoadEvents(eventTimer);
+                eventTimer.processEventsIfDue();
                 QString line = in.readLine();
                 QStringList lineParts = line.split('\t');
                 if (lineParts.length() >= 5) {
@@ -885,6 +911,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
             // A node's depth is its total bases divided by its length.
             QMapIterator<QString, DeBruijnNode*> j(m_deBruijnGraphNodes);
             while (j.hasNext()) {
+                eventTimer.processEventsInBatches();
                 j.next();
                 DeBruijnNode * node = j.value();
                 if (node->isPositiveNode()) {
@@ -975,11 +1002,11 @@ void AssemblyGraph::buildDeBruijnGraphFromFastg(QString fullFileName)
         std::vector<QString> edgeEndingNodeNames;
         DeBruijnNode * node = 0;
 
-        QElapsedTimer eventTimer;
+        LoadEventTimer eventTimer;
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
-            processLoadEvents(eventTimer);
+            eventTimer.processEventsIfDue();
 
             QString nodeName;
             double nodeDepth;
@@ -1078,19 +1105,14 @@ void AssemblyGraph::buildDeBruijnGraphFromFastg(QString fullFileName)
         //have, for some reason, negative nodes with no positive counterpart.  For
         //that reason, we will now make any reverse complement nodes for nodes that
         //lack them.
-        QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-        while (i.hasNext())
-        {
-            i.next();
-            DeBruijnNode * node = i.value();
-            makeReverseComplementNodeIfNecessary(node);
-        }
-        pointEachNodeToItsReverseComplement();
+        makeMissingReverseComplementNodes(eventTimer);
+        pointEachNodeToItsReverseComplement(eventTimer);
 
 
         //Create all of the edges.
         for (size_t i = 0; i < edgeStartingNodeNames.size(); ++i)
         {
+            eventTimer.processEventsInBatches();
             QString node1Name = edgeStartingNodeNames[i];
             QString node2Name = edgeEndingNodeNames[i];
             createDeBruijnEdge(node1Name, node2Name);
@@ -1124,11 +1146,25 @@ void AssemblyGraph::makeReverseComplementNodeIfNecessary(DeBruijnNode * node)
 }
 
 
-void AssemblyGraph::pointEachNodeToItsReverseComplement()
+void AssemblyGraph::makeMissingReverseComplementNodes(LoadEventTimer &eventTimer)
+{
+    //Iterate over the original nodes while adding the missing ones to the map.
+    QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
+    while (i.hasNext())
+    {
+        eventTimer.processEventsIfDue();
+        i.next();
+        makeReverseComplementNodeIfNecessary(i.value());
+    }
+}
+
+
+void AssemblyGraph::pointEachNodeToItsReverseComplement(LoadEventTimer &eventTimer)
 {
     QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
     while (i.hasNext())
     {
+        eventTimer.processEventsInBatches();
         i.next();
         DeBruijnNode * positiveNode = i.value();
 
@@ -1162,10 +1198,10 @@ void AssemblyGraph::buildDeBruijnGraphFromTrinityFasta(QString fullFileName)
     std::vector<QString> edgeStartingNodeNames;
     std::vector<QString> edgeEndingNodeNames;
 
-    QElapsedTimer eventTimer;
+    LoadEventTimer eventTimer;
     for (size_t i = 0; i < names.size(); ++i)
     {
-        processLoadEvents(eventTimer);
+        eventTimer.processEventsIfDue();
 
         QString name = names[i];
         QByteArray sequence = sequences[i];
@@ -1259,19 +1295,14 @@ void AssemblyGraph::buildDeBruijnGraphFromTrinityFasta(QString fullFileName)
 
     //Even though the Trinity.fasta file only contains positive nodes, Bandage
     //expects negative reverse complements nodes, so make them now.
-    QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-    while (i.hasNext())
-    {
-        i.next();
-        DeBruijnNode * node = i.value();
-        makeReverseComplementNodeIfNecessary(node);
-    }
-    pointEachNodeToItsReverseComplement();
+    makeMissingReverseComplementNodes(eventTimer);
+    pointEachNodeToItsReverseComplement(eventTimer);
 
     //Create all of the edges.  The createDeBruijnEdge function checks for
     //duplicates, so it's okay if we try to add the same edge multiple times.
     for (size_t i = 0; i < edgeStartingNodeNames.size(); ++i)
     {
+        eventTimer.processEventsInBatches();
         QString node1Name = edgeStartingNodeNames[i];
         QString node2Name = edgeEndingNodeNames[i];
         createDeBruijnEdge(node1Name, node2Name);
@@ -1307,11 +1338,11 @@ int AssemblyGraph::buildDeBruijnGraphFromAsqg(QString fullFileName)
         std::vector<QString> edgeEndingNodeNames;
         std::vector<int> edgeOverlaps;
 
-        QElapsedTimer eventTimer;
+        LoadEventTimer eventTimer;
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
-            processLoadEvents(eventTimer);
+            eventTimer.processEventsIfDue();
             QString line = in.readLine();
 
             QStringList lineParts = line.split(QRegularExpression("\t"));
@@ -1410,18 +1441,13 @@ int AssemblyGraph::buildDeBruijnGraphFromAsqg(QString fullFileName)
             throw inputFile.errorString();
 
         //Pair up reverse complements, creating them if necessary.
-        QMapIterator<QString, DeBruijnNode*> i(m_deBruijnGraphNodes);
-        while (i.hasNext())
-        {
-            i.next();
-            DeBruijnNode * node = i.value();
-            makeReverseComplementNodeIfNecessary(node);
-        }
-        pointEachNodeToItsReverseComplement();
+        makeMissingReverseComplementNodes(eventTimer);
+        pointEachNodeToItsReverseComplement(eventTimer);
 
         //Create all of the edges.
         for (size_t i = 0; i < edgeStartingNodeNames.size(); ++i)
         {
+            eventTimer.processEventsInBatches();
             QString node1Name = edgeStartingNodeNames[i];
             QString node2Name = edgeEndingNodeNames[i];
             int overlap = edgeOverlaps[i];
@@ -1449,10 +1475,10 @@ void AssemblyGraph::buildDeBruijnGraphFromPlainFasta(QString fullFileName)
         throw error;
 
     std::vector<QString> circularNodeNames;
-    QElapsedTimer eventTimer;
+    LoadEventTimer eventTimer;
     for (size_t i = 0; i < names.size(); ++i)
     {
-        processLoadEvents(eventTimer);
+        eventTimer.processEventsIfDue();
 
         QString name = names[i];
         QString lowerName = name.toLower();
@@ -1514,10 +1540,11 @@ void AssemblyGraph::buildDeBruijnGraphFromPlainFasta(QString fullFileName)
         m_deBruijnGraphNodes.insert(name, node);
         makeReverseComplementNodeIfNecessary(node);
     }
-    pointEachNodeToItsReverseComplement();
+    pointEachNodeToItsReverseComplement(eventTimer);
 
     // For any circular nodes, make an edge connecting them to themselves.
     for (auto circularNodeName : circularNodeNames) {
+        eventTimer.processEventsInBatches();
         createDeBruijnEdge(circularNodeName, circularNodeName, 0, EXACT_OVERLAP);
     }
 }
@@ -2334,9 +2361,11 @@ void AssemblyGraph::layoutGraph()
 
 void AssemblyGraph::setAllEdgesExactOverlap(int overlap)
 {
+    LoadEventTimer eventTimer;
     QMapIterator<QPair<DeBruijnNode*, DeBruijnNode*>, DeBruijnEdge*> i(m_deBruijnGraphEdges);
     while (i.hasNext())
     {
+        eventTimer.processEventsInBatches();
         i.next();
         i.value()->setExactOverlap(overlap);
     }
@@ -2350,10 +2379,12 @@ void AssemblyGraph::autoDetermineAllEdgesExactOverlap()
     if (edgeCount == 0)
         return;
 
+    LoadEventTimer eventTimer;
     //Determine the overlap for each edge.
     QMapIterator<QPair<DeBruijnNode*, DeBruijnNode*>, DeBruijnEdge*> i(m_deBruijnGraphEdges);
     while (i.hasNext())
     {
+        eventTimer.processEventsIfDue();
         i.next();
         i.value()->autoDetermineExactOverlap();
     }
@@ -2400,6 +2431,7 @@ void AssemblyGraph::autoDetermineAllEdgesExactOverlap()
     QMapIterator<QPair<DeBruijnNode*, DeBruijnNode*>, DeBruijnEdge*> j(m_deBruijnGraphEdges);
     while (j.hasNext())
     {
+        eventTimer.processEventsIfDue();
         j.next();
         DeBruijnEdge * edge = j.value();
         for (size_t k = 0; k < sortedOverlaps.size(); ++k)
@@ -2472,10 +2504,10 @@ QString AssemblyGraph::readSequenceFile(const QString &filename, std::vector<QSt
 
     QString line = nextHeader();
     const bool fastq = allowFastq && line.startsWith('@');
-    QElapsedTimer eventTimer;
+    LoadEventTimer eventTimer;
     while (!line.isNull())
     {
-        processLoadEvents(eventTimer);
+        eventTimer.processEventsIfDue();
         if (fastq)
         {
             const QString header = line.simplified();

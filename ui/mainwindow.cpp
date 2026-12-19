@@ -436,10 +436,9 @@ void MainWindow::loadGraph2(GraphFileType graphFileType, QString fullFileName)
         else if (graphFileType == PLAIN_FASTA)
             g_assemblyGraph->buildDeBruijnGraphFromPlainFasta(fullFileName);
 
+        g_assemblyGraph->determineGraphInfo(true);
         setUiState(GRAPH_LOADED);
         setWindowTitle("Bandage - " + fullFileName);
-
-        g_assemblyGraph->determineGraphInfo();
         displayGraphDetails();
         g_memory->rememberedPath = QFileInfo(fullFileName).absolutePath();
         g_memory->clearGraphSpecificMemory();

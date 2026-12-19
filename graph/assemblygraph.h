@@ -83,7 +83,7 @@ public:
     void resetNodeContiguityStatus();
     void resetAllNodeColours();
     void clearAllBlastHitPointers();
-    void determineGraphInfo();
+    void determineGraphInfo(bool loading = false);
     void clearGraphInfo();
     void buildDeBruijnGraphFromLastGraph(QString fullFileName);
     void buildDeBruijnGraphFromGfa(QString fullFileName, bool * unsupportedCigar, bool * customLabels,
@@ -163,7 +163,9 @@ private:
     template<typename T> double getValueUsingFractionalIndex(std::vector<T> * v, double index) const;
     QString convertNormalNumberStringToBandageNodeName(QString number);
     void makeReverseComplementNodeIfNecessary(DeBruijnNode * node);
-    void pointEachNodeToItsReverseComplement();
+    class LoadEventTimer;
+    void makeMissingReverseComplementNodes(LoadEventTimer &eventTimer);
+    void pointEachNodeToItsReverseComplement(LoadEventTimer &eventTimer);
     QStringList removeNullStringsFromList(QStringList in);
     std::vector<DeBruijnNode *> getNodesFromListExact(QStringList nodesList, std::vector<QString> * nodesNotInGraph);
     std::vector<DeBruijnNode *> getNodesFromListPartial(QStringList nodesList, std::vector<QString> * nodesNotInGraph);
