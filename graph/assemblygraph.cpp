@@ -30,6 +30,7 @@
 #include <QFile>
 #include <QTextStream>
 #include <QApplication>
+#include <QElapsedTimer>
 #include "../graph/graphicsitemedge.h"
 #include "../blast/blastsearch.h"
 #include "../ogdf/energybased/FMMMLayout.h"
@@ -463,6 +464,18 @@ void AssemblyGraph::clearGraphInfo()
 
 
 
+//Let the loading dialog paint immediately, then process events at most
+//about once per frame. Doing this on every line can dominate load time.
+static void processLoadEvents(QElapsedTimer &timer)
+{
+    if (timer.isValid() && timer.elapsed() < 16)
+        return;
+
+    QApplication::processEvents();
+    timer.start();
+}
+
+
 void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
 {
     m_graphFileType = LAST_GRAPH;
@@ -475,10 +488,11 @@ void AssemblyGraph::buildDeBruijnGraphFromLastGraph(QString fullFileName)
         if (!inputFile.open(QIODevice::ReadOnly))
             throw inputFile.errorString();
 
+        QElapsedTimer eventTimer;
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
-            QApplication::processEvents();
+            processLoadEvents(eventTimer);
             QString line = in.readLine();
 
             if (firstLine)
@@ -581,6 +595,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
     *customColours = false;
     *bandageOptionsError = "";
 
+    QElapsedTimer eventTimer;
     {
         QFile inputFile(fullFileName);
         if (!inputFile.open(QIODevice::ReadOnly))
@@ -595,10 +610,10 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
 
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError) {
-            QApplication::processEvents();
+            processLoadEvents(eventTimer);
             QString line = in.readLine();
 
-            QStringList lineParts = line.split(QRegularExpression("\t"));
+            QStringList lineParts = line.split('\t');
 
             if (lineParts.size() < 1)
                 continue;
@@ -846,9 +861,9 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
 
             QTextStream in(&readToTigFile);
             while (!in.atEnd() && readToTigFile.error() == QFileDevice::NoError) {
-                QApplication::processEvents();
+                processLoadEvents(eventTimer);
                 QString line = in.readLine();
-                QStringList lineParts = line.split(QRegularExpression("\t"));
+                QStringList lineParts = line.split('\t');
                 if (lineParts.length() >= 5) {
                     bool conversionOkay;
                     long long readStart = lineParts[3].toLongLong(&conversionOkay);
@@ -893,7 +908,7 @@ void AssemblyGraph::buildDeBruijnGraphFromGfa(QString fullFileName, bool *unsupp
 
 bool AssemblyGraph::cigarContainsOnlyM(QString cigar)
 {
-    QRegularExpression rx("\\d+M");
+    static const QRegularExpression rx("\\d+M");
     return rx.match(cigar).hasMatch();
 }
 
@@ -960,10 +975,11 @@ void AssemblyGraph::buildDeBruijnGraphFromFastg(QString fullFileName)
         std::vector<QString> edgeEndingNodeNames;
         DeBruijnNode * node = 0;
 
+        QElapsedTimer eventTimer;
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
-            QApplication::processEvents();
+            processLoadEvents(eventTimer);
 
             QString nodeName;
             double nodeDepth;
@@ -1146,9 +1162,10 @@ void AssemblyGraph::buildDeBruijnGraphFromTrinityFasta(QString fullFileName)
     std::vector<QString> edgeStartingNodeNames;
     std::vector<QString> edgeEndingNodeNames;
 
+    QElapsedTimer eventTimer;
     for (size_t i = 0; i < names.size(); ++i)
     {
-        QApplication::processEvents();
+        processLoadEvents(eventTimer);
 
         QString name = names[i];
         QByteArray sequence = sequences[i];
@@ -1290,10 +1307,11 @@ int AssemblyGraph::buildDeBruijnGraphFromAsqg(QString fullFileName)
         std::vector<QString> edgeEndingNodeNames;
         std::vector<int> edgeOverlaps;
 
+        QElapsedTimer eventTimer;
         QTextStream in(&inputFile);
         while (!in.atEnd() && inputFile.error() == QFileDevice::NoError)
         {
-            QApplication::processEvents();
+            processLoadEvents(eventTimer);
             QString line = in.readLine();
 
             QStringList lineParts = line.split(QRegularExpression("\t"));
@@ -1431,9 +1449,10 @@ void AssemblyGraph::buildDeBruijnGraphFromPlainFasta(QString fullFileName)
         throw error;
 
     std::vector<QString> circularNodeNames;
+    QElapsedTimer eventTimer;
     for (size_t i = 0; i < names.size(); ++i)
     {
-        QApplication::processEvents();
+        processLoadEvents(eventTimer);
 
         QString name = names[i];
         QString lowerName = name.toLower();
@@ -2453,9 +2472,10 @@ QString AssemblyGraph::readSequenceFile(const QString &filename, std::vector<QSt
 
     QString line = nextHeader();
     const bool fastq = allowFastq && line.startsWith('@');
+    QElapsedTimer eventTimer;
     while (!line.isNull())
     {
-        QApplication::processEvents();
+        processLoadEvents(eventTimer);
         if (fastq)
         {
             const QString header = line.simplified();
