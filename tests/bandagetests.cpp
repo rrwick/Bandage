@@ -17,6 +17,8 @@
 
 
 #include <QtTest/QtTest>
+#include <algorithm>
+#include <cmath>
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
@@ -52,6 +54,7 @@
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
 #include "../graph/debruijnedge.h"
+#include "../graph/ogdfnode.h"
 #include "../program/globals.h"
 #include "../command_line/commoncommandlinefunctions.h"
 
@@ -103,6 +106,8 @@ private slots:
     void progressDialogParent();
     void progressDialogEscape();
     void progressDialogClose();
+    void simpleComponentLayout_data();
+    void simpleComponentLayout();
     void layoutCancelled();
     void quitDuringLayout();
     void tabOrder();
@@ -1683,6 +1688,112 @@ void BandageTests::progressDialogClose()
     progress.show();
     QVERIFY(quitFromEventLoop(0));
     QVERIFY(progress.wasCancelled());
+}
+
+void BandageTests::simpleComponentLayout_data()
+{
+    QTest::addColumn<bool>("doubleMode");
+    QTest::addColumn<bool>("linear");
+    QTest::newRow("single") << false << false;
+    QTest::newRow("double") << true << false;
+    QTest::newRow("linear") << false << true;
+    QTest::newRow("double-linear") << true << true;
+}
+
+void BandageTests::simpleComponentLayout()
+{
+    QFETCH(bool, doubleMode);
+    QFETCH(bool, linear);
+    createGlobals();
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\t*\tLN:i:45\nS\t2\t*\tLN:i:20\nL\t1\t+\t2\t-\t0M\n"
+                "S\t3\t*\tLN:i:30\nL\t3\t+\t3\t+\t0M\n"
+                "S\t4\t*\tLN:i:40\nS\t5\t*\tLN:i:15\nL\t4\t+\t5\t-\t0M\nL\t5\t-\t4\t+\t0M\n"
+                "S\t6\t*\tLN:i:12\nL\t6\t+\t6\t+\t0M\n"
+                "S\t7\t*\tLN:i:2000\n"
+                "S\t8\t*\tLN:i:10\nS\t9\t*\tLN:i:60\nL\t8\t+\t8\t+\t0M\nL\t8\t+\t9\t+\t0M\n");
+    graph.close();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
+    g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
+    g_settings->manualNodeLengthPerMegabase = 1000000;
+    g_settings->nodeSegmentLength = 20;
+    g_settings->edgeLength = 8;
+    g_settings->doubleMode = doubleMode;
+    g_settings->linearLayout = linear;
+    g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
+    g_assemblyGraph->layoutGraph();
+
+    // Read layout points before the display offset for double mode.
+    auto points = [](QString name) {
+        auto *node = g_assemblyGraph->m_deBruijnGraphNodes.value(name);
+        auto *path = node->getOgdfNode();
+        if (!path)
+            path = node->getReverseComplement()->getOgdfNode();
+        auto *attributes = g_assemblyGraph->m_graphAttributes;
+        QList<QPointF> result;
+        for (auto v : path->m_ogdfNodes)
+            result.append(QPointF(attributes->x(v), attributes->y(v)));
+        if (!node->inOgdf())
+            std::reverse(result.begin(), result.end());
+        return result;
+    };
+
+    // A chain with a reversed second node and a long isolated node.
+    auto chain = points("1+") + points("2-");
+    QCOMPARE(chain.size(), 6);
+    const QList<double> offsets = {0, 15, 30, 45, 53, 73};
+    for (int i = 0; i < chain.size(); ++i)
+        QCOMPARE(chain[i] - chain.first(), QPointF(offsets[i], 0));
+    // In double linear mode either strand can sort first for the same name.
+    auto positiveFirst = [](QString name) {
+        return g_assemblyGraph->m_deBruijnGraphNodes.value(name + "+")->inOgdf();
+    };
+    auto line = points(positiveFirst("7") ? "7+" : "7-");
+    QCOMPARE(line.size(), 101);
+    for (int i = 0; i < line.size(); ++i)
+        QCOMPARE(line[i] - line.first(), QPointF(20 * i, 0));
+
+    // A one-segment loop is still a straight node with a curved return edge.
+    auto shortLoop = points(positiveFirst("6") ? "6+" : "6-");
+    QCOMPARE(shortLoop.size(), 2);
+    QCOMPARE(shortLoop.last() - shortLoop.first(), QPointF(12, 0));
+    QVERIFY(qAbs(shortLoop.first().y() - line.first().y()) >= g_settings->componentSeparation.val);
+
+    // Verify the order and arc lengths around a triangle and an unequal ring.
+    auto checkRing = [](const QList<QPointF> &ring, const QList<double> &arcs) {
+        QCOMPARE(ring.size(), arcs.size());
+        double circumference = 0;
+        for (double arc : arcs)
+            circumference += arc;
+        const double radius = circumference / (2 * std::acos(-1.0));
+        double distance = arcs.last() / 2;
+        QPointF centre;
+        for (int i = 0; i < ring.size(); ++i) {
+            double angle = distance / radius;
+            QPointF c = ring[i] - QPointF(radius * sin(angle), -radius * cos(angle));
+            if (i == 0)
+                centre = c;
+            QVERIFY(QLineF(centre, c).length() < 1e-8);
+            distance += arcs[i];
+        }
+    };
+    // A short closing edge opens to a 45-degree bend.
+    checkRing(points(positiveFirst("3") ? "3+" : "3-"), {15, 15, 10});
+    auto ring = positiveFirst("4") ? points("4+") + points("5-") : points("4-") + points("5+");
+    checkRing(ring, {20, 20, 8, 15, 8});
+
+    // A branch on a short loop must remain visible to the classifier.
+    auto *eight = g_assemblyGraph->m_deBruijnGraphNodes.value("8+");
+    auto *path = eight->inOgdf() ? eight->getOgdfNode() : eight->getReverseComplement()->getOgdfNode();
+    QCOMPARE(qMax(path->getFirst()->degree(), path->getLast()->degree()), 3);
+
+    // A bend between 45 and 60 degrees keeps its requested closing length.
+    g_assemblyGraph->clearOgdfGraphAndResetNodes();
+    g_settings->edgeLength = 12;
+    g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
+    g_assemblyGraph->layoutGraph();
+    checkRing(points(positiveFirst("3") ? "3+" : "3-"), {15, 15, 12});
 }
 
 //A cancelled layout should still give a usable drawing, and the graph can then

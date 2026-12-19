@@ -1167,7 +1167,8 @@ private:
 	void pack_subGraph_drawings(
 		NodeArray<NodeAttributes>& A,
 		Graph G_sub[],
-		NodeArray<NodeAttributes> A_sub[]);
+		NodeArray<NodeAttributes> A_sub[],
+		const Array<bool>& placed);
 
 	//! The bounding rectangles of all connected componenents of \a G are calculated and stored in \a R.
 	void  calculate_bounding_rectangles_of_components(
@@ -1181,16 +1182,12 @@ private:
 		NodeArray<NodeAttributes>& A,
 		int componenet_index);
 
-	/**
-	 * If number_of_components > 1, the subgraphs \a G_sub are rotated and skipped to
-	 * find bounding rectangles with minimum area. The information is saved in \a R and
-	 * the node positions in \a A_sub are updated. If number_of_components == 1 a rotation
-	 * with minimal aspect ratio is found instead.
-	 */
+	//! Minimise bounding rectangle area, retaining the orientation of directly placed components.
 	void rotate_components_and_calculate_bounding_rectangles(
 		List<Rectangle>&R,
 		Graph G_sub[],
-		NodeArray<NodeAttributes> A_sub[]);
+		NodeArray<NodeAttributes> A_sub[],
+		const Array<bool>& placed);
 
 	/**
 	 * The positions of the nodes in the subgraphs are calculated by using the

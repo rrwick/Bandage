@@ -98,6 +98,11 @@ bool DeBruijnEdge::isPositiveEdge() const
 
 void DeBruijnEdge::addToOgdfGraph(ogdf::Graph * ogdfGraph, ogdf::EdgeArray<double> * edgeArray) const
 {
+    // Both strands share the same layout vertices. Count the connection only
+    // once, even when both copies will be drawn in double mode.
+    if (g_settings->doubleMode && isNegativeEdge() && m_reverseComplement->edgeIsVisible())
+        return;
+
     ogdf::node firstEdgeOgdfNode;
     ogdf::node secondEdgeOgdfNode;
 
@@ -115,17 +120,19 @@ void DeBruijnEdge::addToOgdfGraph(ogdf::Graph * ogdfGraph, ogdf::EdgeArray<doubl
     else
         return; //Ending node or its reverse complement isn't in OGDF
 
-    //If this in an edge connected a single-segment node to itself, then we
-    //don't want to put it in the OGDF graph, because it would be redundant
-    //with the node segment (and created conflict with the node/edge length).
+    // Keep a one-segment loop in the input degree counts so a branch off
+    // it cannot look like an open chain. OGDF merges the two parallel edges
+    // and averages their lengths, so give both the segment's length. The
+    // graphics item still draws the return curve using the edge setting.
+    double length = g_settings->edgeLength;
     if (m_startingNode == m_endingNode)
     {
-        if (m_startingNode->getNumberOfOgdfGraphEdges(m_startingNode->getDrawnNodeLength()) == 1)
-            return;
+        double nodeLength = m_startingNode->getDrawnNodeLength();
+        if (m_startingNode->getNumberOfOgdfGraphEdges(nodeLength) == 1)
+            length = nodeLength;
     }
-
     ogdf::edge newEdge = ogdfGraph->newEdge(firstEdgeOgdfNode, secondEdgeOgdfNode);
-    (*edgeArray)[newEdge] = g_settings->edgeLength;
+    (*edgeArray)[newEdge] = length;
 }
 
 

@@ -153,6 +153,67 @@ void FMMMLayout::call(
 }
 
 
+// Each Bandage segment and each connection has an ideal length in E.
+// A connected, simple graph of maximum degree two is a path or a cycle.
+static bool placeSimpleComponent(Graph &G, NodeArray<NodeAttributes> &A,
+                                const EdgeArray<EdgeAttributes> &E,
+                                const NodeArray<NodeAttributes> &reduced)
+{
+    node start = nullptr;
+    node v;
+    forall_nodes(v, G) {
+        // Check the input too. Simplification can hide a branch by dropping
+        // a self-loop or merging a short node with its closing edge.
+        node original = reduced[A[v].get_original_node()].get_original_node();
+        if (original->degree() > 2 || v->degree() == 0)
+            return false;
+        if (v->degree() == 1 && (!start || A[v].get_x() < A[start].get_x()))
+            start = v;  // Prefer the leftmost end in explicit linear mode.
+    }
+
+    const bool circle = !start;
+    double radius = 0.0;
+    double distance = 0.0;
+    if (circle) {
+        double circumference = 0.0;
+        edge e;
+        forall_edges(e, G)
+            circumference += E[e].get_length();
+        // Segments are inserted before connections. Follow the first node
+        // clockwise with the closing connection centred at twelve o'clock.
+        start = G.firstNode();
+        double closingLength = E[start->lastAdj()->theEdge()].get_length();
+        if (G.numberOfNodes() == 3) {
+            // A 45-degree bend subtends a quarter of the circle, so the
+            // closing arc needs at least a third of the other two arcs combined.
+            const double minimumClosingLength = (circumference - closingLength) / 3.0;
+            if (closingLength < minimumClosingLength) {
+                circumference += minimumClosingLength - closingLength;
+                closingLength = minimumClosingLength;
+            }
+        }
+        radius = circumference / (2.0 * Math::pi);
+        distance = closingLength / 2.0;
+    }
+
+    adjEntry next = start->firstAdj();
+    for (int i = 0; i < G.numberOfNodes(); ++i) {
+        v = next->theNode();
+        if (circle) {
+            double angle = distance / radius;
+            A[v].set_position(DPoint(radius * sin(angle), -radius * cos(angle)));
+        } else {
+            A[v].set_position(DPoint(distance, 0.0));
+        }
+        distance += E[next->theEdge()].get_length();
+        // At a degree-two vertex the other adjacency continues the walk,
+        // irrespective of the direction of the underlying edge.
+        next = next->twin()->cyclicSucc();
+    }
+    return true;
+}
+
+
 void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 	Graph& G,
 	NodeArray<NodeAttributes>& A,
@@ -165,13 +226,14 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 	EdgeArray<EdgeAttributes>* E_sub = new EdgeArray<EdgeAttributes>[number_of_components];
 	create_maximum_connected_subGraphs(G,A,E,G_sub,A_sub,E_sub,component);
 
-	if(number_of_components == 1)
-		call_MULTILEVEL_step_for_subGraph(G_sub[0],A_sub[0],E_sub[0],-1);
-	else
-		for(int i = 0; i < number_of_components;i++)
+	Array<bool> placed(number_of_components);
+	for(int i = 0; i < number_of_components; i++) {
+		placed[i] = placeSimpleComponent(G_sub[i], A_sub[i], E_sub[i], A);
+		if (!placed[i])
 			call_MULTILEVEL_step_for_subGraph(G_sub[i],A_sub[i],E_sub[i],i);
+	}
 
-	pack_subGraph_drawings (A,G_sub,A_sub);
+	pack_subGraph_drawings(A,G_sub,A_sub,placed);
 	delete_all_subGraphs(G_sub,A_sub,E_sub);
 }
 
@@ -840,7 +902,8 @@ void FMMMLayout::create_maximum_connected_subGraphs(
 void FMMMLayout::pack_subGraph_drawings(
 	NodeArray<NodeAttributes>& A,
 	Graph G_sub[],
-	NodeArray<NodeAttributes> A_sub[])
+	NodeArray<NodeAttributes> A_sub[],
+	const Array<bool>& placed)
 {
 	double aspect_ratio_area, bounding_rectangles_area;
 	MAARPacking P;
@@ -849,7 +912,7 @@ void FMMMLayout::pack_subGraph_drawings(
 	if(stepsForRotatingComponents() == 0) //no rotation
 		calculate_bounding_rectangles_of_components(R,G_sub,A_sub);
 	else
-		rotate_components_and_calculate_bounding_rectangles(R,G_sub,A_sub);
+		rotate_components_and_calculate_bounding_rectangles(R,G_sub,A_sub,placed);
 
 	P.pack_rectangles_using_Best_Fit_strategy(R,pageRatio(),presortCCs(),
         aspect_ratio_area,bounding_rectangles_area);
@@ -924,7 +987,8 @@ Rectangle FMMMLayout::calculate_bounding_rectangle(
 void FMMMLayout::rotate_components_and_calculate_bounding_rectangles(
 	List<Rectangle>&R,
 	Graph G_sub[],
-	NodeArray<NodeAttributes> A_sub[])
+	NodeArray<NodeAttributes> A_sub[],
+	const Array<bool>& placed)
 {
 	int i,j;
 	double sin_j,cos_j;
@@ -943,6 +1007,11 @@ void FMMMLayout::rotate_components_and_calculate_bounding_rectangles(
 
 		//init r_best, best_area and best_(old)coords
 		r_best = calculate_bounding_rectangle(G_sub[i],A_sub[i],i);
+		if (placed[i]) {
+			// Keep straight chains horizontal and circles in their chosen orientation.
+			R.pushBack(r_best);
+			continue;
+		}
         best_area =  r_best.get_width() * r_best.get_height();
 		best_coords[i].init(G_sub[i]);
 		old_coords[i].init(G_sub[i]);
