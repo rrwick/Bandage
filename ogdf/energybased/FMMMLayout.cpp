@@ -236,11 +236,13 @@ void FMMMLayout::call_FORCE_CALCULATION_step(
 		set_average_ideal_edgelength(G,E);//needed for easy scaling of the forces
 		make_initialisations_for_rep_calc_classes(G);
 
-		while( ((stopCriterion() == scFixedIterations)&&(iter <= max_mult_iter)) ||
+		//If cancelled, still do one iteration so each level gets a basic layout.
+		while( (iter == 1 || !m_cancelled) &&
+			(((stopCriterion() == scFixedIterations)&&(iter <= max_mult_iter)) ||
 			((stopCriterion() == scThreshold)&&(actforcevectorlength >= threshold())&&
 			(iter <= ITERBOUND)) ||
 			((stopCriterion() == scFixedIterationsOrThreshold)&&(iter <= max_mult_iter) &&
-			(actforcevectorlength >= threshold())) )
+			(actforcevectorlength >= threshold()))) )
 		{//while
 			calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,iter,0);
 			if(stopCriterion() != scFixedIterations)
@@ -267,7 +269,7 @@ void FMMMLayout::call_POSTPROCESSING_step(
 	NodeArray<DPoint>& F_rep,
 	NodeArray<DPoint>& last_node_movement)
 {
-	for(int i = 1; i<= 10; i++)
+	for(int i = 1; i<= 10 && !m_cancelled; i++)
 		calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,i,1);
 
 	if((resizeDrawing() == true))
@@ -276,7 +278,7 @@ void FMMMLayout::call_POSTPROCESSING_step(
 		update_boxlength_and_cornercoordinate(G,A);
 	}
 
-	for(int i = 1; i<= fineTuningIterations(); i++)
+	for(int i = 1; i<= fineTuningIterations() && !m_cancelled; i++)
 		calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,i,2);
 
 	if((resizeDrawing() == true))

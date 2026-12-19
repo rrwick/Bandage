@@ -560,7 +560,6 @@ void BlastSearchDialog::buildBlastDatabase(bool separateThread)
     {
         BuildBlastDatabaseWorker buildBlastDatabaseWorker(programs.makeblastdb);
         buildBlastDatabaseWorker.buildBlastDatabase();
-        progress->close();
         delete progress;
         blastDatabaseBuildFinished(buildBlastDatabaseWorker.m_error);
     }
@@ -611,7 +610,6 @@ bool BlastSearchDialog::loadBlastQueriesFromFastaFile(QString fullFileName)
         setUiStep(READY_FOR_BLAST_SEARCH);
     }
 
-    progress->close();
     delete progress;
 
     if (!error.isEmpty())
@@ -734,7 +732,6 @@ void BlastSearchDialog::runBlastSearches(bool separateThread)
     {
         RunBlastSearchWorker runBlastSearchWorker(programs.blastn, programs.tblastn, ui->parametersLineEdit->text());
         runBlastSearchWorker.runBlastSearch();
-        progress->close();
         delete progress;
         runBlastSearchFinished(runBlastSearchWorker.m_error);
     }

@@ -19,6 +19,8 @@
 #include "myprogressdialog.h"
 #include "ui_myprogressdialog.h"
 #include "../program/globals.h"
+#include <QApplication>
+#include <QCloseEvent>
 #include <QKeyEvent>
 #include <QWindow>
 
@@ -27,7 +29,8 @@ MyProgressDialog::MyProgressDialog(QWidget * parent, QString message, bool showC
     QDialog(parent),
     ui(new Ui::MyProgressDialog),
     m_cancelMessage(cancelMessage),
-    m_cancelled(false)
+    m_cancelled(false),
+    m_quitting(false)
 {
     setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
 
@@ -47,6 +50,9 @@ MyProgressDialog::MyProgressDialog(QWidget * parent, QString message, bool showC
     ui->cancelInfoText->setInfoText(cancelInfoText);
 
     connect(ui->cancelButton, SIGNAL(clicked()), this, SLOT(cancel()));
+
+    //This lets the dialog know if the user quits Bandage.
+    qApp->installEventFilter(this);
 
     //Newer versions of Qt don't use tool windows (like the BLAST search dialog)
     //as the parent of other dialogs' native windows. On a Mac, that puts this
@@ -80,8 +86,44 @@ void MyProgressDialog::keyPressEvent(QKeyEvent * event)
 {
     if (!event->matches(QKeySequence::Cancel))
         QDialog::keyPressEvent(event);
-    else if (!ui->cancelWidget->isHidden())
+    else
+        cancelIfPossible();
+}
+
+
+//Clicking the button does nothing if the user has already cancelled.
+void MyProgressDialog::cancelIfPossible()
+{
+    if (!ui->cancelWidget->isHidden())
         ui->cancelButton->click();
+}
+
+
+//The dialog blocks the window behind it, so it must stay open until the work is
+//done. The user can still try to close it (e.g. Alt+F4), so treat that like
+//Escape. Code that is finished with the dialog should delete it, not close it.
+void MyProgressDialog::closeEvent(QCloseEvent * event)
+{
+    if (m_quitting)
+        QDialog::closeEvent(event);
+    else
+    {
+        event->ignore();
+        cancelIfPossible();
+    }
+}
+
+
+//Quitting closes all windows, and any window that refuses stops Bandage from
+//quitting. So in that case, cancel the work and allow the dialog to close.
+bool MyProgressDialog::eventFilter(QObject * object, QEvent * event)
+{
+    if (object == qApp && event->type() == QEvent::Quit)
+    {
+        m_quitting = true;
+        cancelIfPossible();
+    }
+    return QDialog::eventFilter(object, event);
 }
 
 

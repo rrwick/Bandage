@@ -51,6 +51,7 @@
 #ifndef OGDF_FMMMLAYOUT_H
 #define OGDF_FMMMLAYOUT_H
 
+#include <atomic>
 #include "../ogdf/basic/Graph.h"
 #include "../ogdf/cluster/ClusterGraphAttributes.h"
 #include "../ogdf/module/LayoutModule.h"
@@ -756,6 +757,9 @@ public:
 	//! Sets the fixed number of iterations for the stop criterion to \a n.
 	void fixedIterations(int n) { m_fixedIterations = ((n >= 1) ? n : 1);}
 
+	//Added for Bandage: finish the layout early. Safe to call from another thread.
+	void cancel() { m_cancelled = true; }
+
 	//! Returns the scaling factor for the forces.
 	double forceScalingFactor() const { return m_forceScalingFactor; }
 
@@ -974,6 +978,7 @@ private:
 	StopCriterion         m_stopCriterion; //!< The stop criterion.
 	double                m_threshold; //!< The threshold for the stop criterion.
 	int                   m_fixedIterations; //!< The fixed number of iterations for the stop criterion.
+	std::atomic<bool>     m_cancelled{false}; //!< Added for Bandage: whether to finish early.
 	double                m_forceScalingFactor; //!< The scaling factor for the forces.
 	bool                  m_coolTemperature; //!< The option for how to scale forces.
 	double                m_coolValue; //!< The value by which forces are decreased.

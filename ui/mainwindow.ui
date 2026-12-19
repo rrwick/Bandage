@@ -2366,7 +2366,6 @@
   <tabstop>nodeLengthsCheckBox</tabstop>
   <tabstop>nodeDepthCheckBox</tabstop>
   <tabstop>blastHitsCheckBox</tabstop>
-  <tabstop>setNodeCustomLabelButton</tabstop>
   <tabstop>csvCheckBox</tabstop>
   <tabstop>csvComboBox</tabstop>
   <tabstop>fontButton</tabstop>
@@ -2378,12 +2377,10 @@
   <tabstop>selectionSearchNodesExactMatchRadioButton</tabstop>
   <tabstop>selectionSearchNodesPartialMatchRadioButton</tabstop>
   <tabstop>selectNodesButton</tabstop>
-  <tabstop>kmerSizeInput</tabstop>
-  <tabstop>drawDotplotButton</tabstop>
-  <tabstop>dotplotGraphicsView</tabstop>
   <tabstop>selectedNodesTextEdit</tabstop>
-  <tabstop>selectedEdgesTextEdit</tabstop>
   <tabstop>setNodeCustomColourButton</tabstop>
+  <tabstop>setNodeCustomLabelButton</tabstop>
+  <tabstop>selectedEdgesTextEdit</tabstop>
  </tabstops>
  <resources>
   <include location="../images/images.qrc"/>

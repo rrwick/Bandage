@@ -42,6 +42,7 @@
 #include "../blast/blastprograms.h"
 #include "../blast/buildblastdatabaseworker.h"
 #include "../blast/runblastsearchworker.h"
+#include "../ui/blasthitfiltersdialog.h"
 #include "../ui/blastsearchdialog.h"
 #include "../ui/mainwindow.h"
 #include "../ui/mygraphicsview.h"
@@ -101,6 +102,10 @@ private slots:
     void blastCancelledAfterRunning();
     void progressDialogParent();
     void progressDialogEscape();
+    void progressDialogClose();
+    void layoutCancelled();
+    void quitDuringLayout();
+    void tabOrder();
     void blastQueryBoxAfterGraphEdit();
     void blastQueryBoxAfterRename();
     void blastRenameSortedQueries();
@@ -1637,10 +1642,120 @@ void BandageTests::progressDialogEscape()
             QCOMPARE(progress.wasCancelled(), canCancel);
             QCOMPARE(halt.count(), canCancel ? 1 : 0);
         }
+    }
+}
 
-        //Bandage closes some progress dialogs itself.
-        progress.close();
+//Run the event loop and quit, as happens with Command-Q on a Mac. This returns
+//false if something stopped Bandage from quitting.
+static bool quitFromEventLoop(int delayMs)
+{
+    QObject context;
+    QTimer::singleShot(delayMs, &context, []() {QCoreApplication::quit();});
+    QTimer::singleShot(delayMs + 10000, &context, []() {QCoreApplication::exit(1);});
+    return QApplication::exec() == 0;
+}
+
+//Closing a progress dialog (e.g. Alt+F4) should act like Escape, but it must not
+//stop Bandage from quitting.
+void BandageTests::progressDialogClose()
+{
+    for (bool canCancel : {true, false})
+    {
+        MyProgressDialog progress(0, "Testing...", canCancel);
+        QSignalSpy halt(&progress, SIGNAL(halt()));
+        progress.show();
+
+        for (int i = 0; i < 2; ++i)
+        {
+            QVERIFY(!progress.close());
+            QVERIFY(progress.isVisible());
+            QCOMPARE(progress.wasCancelled(), canCancel);
+            QCOMPARE(halt.count(), canCancel ? 1 : 0);
+        }
+
+        QVERIFY(quitFromEventLoop(0));
         QVERIFY(!progress.isVisible());
+        QCOMPARE(halt.count(), canCancel ? 1 : 0);
+    }
+
+    //Quitting should also cancel the work.
+    MyProgressDialog progress(0, "Testing...", true);
+    progress.show();
+    QVERIFY(quitFromEventLoop(0));
+    QVERIFY(progress.wasCancelled());
+}
+
+//A cancelled layout should still give a usable drawing, and the graph can then
+//be drawn again as normal.
+void BandageTests::layoutCancelled()
+{
+    createGlobals();
+    MainWindow window;
+    //The window takes ownership of the graphics view, but createGlobals deletes it.
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "big_test.LastGraph")));
+
+    for (bool cancel : {true, false})
+    {
+        QVERIFY(QMetaObject::invokeMethod(&window, "drawGraph"));
+        auto * progress = window.findChild<MyProgressDialog *>();
+        QVERIFY(progress);
+        if (cancel)
+            progress->close();
+        QCOMPARE(progress->wasCancelled(), cancel);
+        QTRY_VERIFY_WITH_TIMEOUT(window.findChild<MyProgressDialog *>() == 0, 60000);
+
+        QVERIFY(!g_graphicsView->scene()->items().isEmpty());
+        const QRectF rect = g_graphicsView->scene()->sceneRect();
+        QVERIFY(qIsFinite(rect.width()) && rect.width() > 0.0);
+        QVERIFY(qIsFinite(rect.height()) && rect.height() > 0.0);
+    }
+}
+
+//Quitting should stop a running layout before the graph is deleted.
+void BandageTests::quitDuringLayout()
+{
+    for (int delayMs : {0, 5, 50})
+    {
+        createGlobals();
+        MainWindow window;
+        auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+        window.show();
+        QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, testDirectory + "big_test.LastGraph")));
+        QVERIFY(QMetaObject::invokeMethod(&window, "drawGraph"));
+        QVERIFY(quitFromEventLoop(delayMs));
+        QVERIFY(!window.isVisible());
+    }
+}
+
+//The Tab key should move through these widgets in the order they appear.
+void BandageTests::tabOrder()
+{
+    createGlobals();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    BlastHitFiltersDialog filters;
+
+    const QList<QPair<QWidget *, QStringList> > orders = {
+        {&window, {"blastHitsCheckBox", "csvCheckBox"}},
+        {&window, {"selectNodesButton", "selectedNodesTextEdit", "setNodeCustomColourButton",
+                   "setNodeCustomLabelButton", "selectedEdgesTextEdit"}},
+        {&filters, {"bitScoreCheckBox", "bitScoreSpinBox"}}};
+    for (const auto & order : orders)
+    {
+        QWidget * widget = order.first->findChild<QWidget *>(order.second.first());
+        QVERIFY(widget);
+        for (const QString & name : order.second.mid(1))
+        {
+            //Skip labels and the widgets inside spin boxes and text boxes.
+            QWidget * expected = order.first->findChild<QWidget *>(name);
+            QVERIFY(expected);
+            QWidget * previous = widget;
+            do
+                widget = widget->nextInFocusChain();
+            while (widget != expected && (!(widget->focusPolicy() & Qt::TabFocus) || previous->isAncestorOf(widget)));
+            QCOMPARE(widget->objectName(), name);
+        }
     }
 }
 

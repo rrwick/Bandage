@@ -318,6 +318,7 @@
   <tabstop>eValueCoefficientSpinBox</tabstop>
   <tabstop>eValueExponentSpinBox</tabstop>
   <tabstop>bitScoreCheckBox</tabstop>
+  <tabstop>bitScoreSpinBox</tabstop>
  </tabstops>
  <resources/>
  <connections>

@@ -70,7 +70,7 @@
 
 MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
     QMainWindow(0),
-    ui(new Ui::MainWindow), m_layoutThread(0), m_imageFilter("PNG (*.png)"),
+    ui(new Ui::MainWindow), m_layoutThread(0), m_fmmm(0), m_imageFilter("PNG (*.png)"),
     m_fileToLoadOnStartup(fileToLoadOnStartup), m_drawGraphAfterLoad(drawGraphAfterLoad),
     m_uiState(NO_GRAPH_LOADED), m_blastSearchDialog(0), m_alreadyShown(false)
 {
@@ -200,6 +200,10 @@ void MainWindow::afterMainWindowShow()
     if (m_fileToLoadOnStartup != "")
         loadGraph(m_fileToLoadOnStartup);
 
+    //If the user quit while the graph was loading, don't start anything else.
+    if (!isVisible())
+        return;
+
     //If a BLAST query filename is present, do the BLAST search now automatically.
     if (g_settings->blastQueryFilename != "" && ensureBlastTempDirectory())
     {
@@ -217,6 +221,17 @@ void MainWindow::afterMainWindowShow()
 
 MainWindow::~MainWindow()
 {
+    //If Bandage is quitting, a layout might still be using the graph, so cancel
+    //it and wait for it to stop.
+    if (m_layoutThread != 0)
+    {
+        graphLayoutCancelled();
+        m_layoutThread->quit();
+        m_layoutThread->wait();
+        delete m_layoutThread;
+        delete m_fmmm;
+    }
+
     cleanUp();
     delete m_graphicsViewZoom;
     delete ui;
@@ -739,6 +754,7 @@ void MainWindow::drawGraph()
 void MainWindow::graphLayoutFinished()
 {
     delete m_fmmm;
+    m_fmmm = 0;
     m_layoutThread = 0;
     g_assemblyGraph->addGraphicsItemsToScene(m_scene);
     m_scene->setSceneRectangle();
@@ -754,9 +770,8 @@ void MainWindow::graphLayoutFinished()
 
 void MainWindow::graphLayoutCancelled()
 {
-    m_fmmm->fixedIterations(0);
-    m_fmmm->fineTuningIterations(0);
-    m_fmmm->threshold(std::numeric_limits<double>::max());
+    if (m_fmmm != 0) //The layout might have only just finished.
+        m_fmmm->cancel();
 }
 
 

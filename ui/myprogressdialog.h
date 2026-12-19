@@ -45,11 +45,16 @@ public slots:
 
 protected:
     void keyPressEvent(QKeyEvent * event);
+    void closeEvent(QCloseEvent * event);
+    bool eventFilter(QObject * object, QEvent * event);
 
 private:
     Ui::MyProgressDialog *ui;
     QString m_cancelMessage;
     bool m_cancelled;
+    bool m_quitting;
+
+    void cancelIfPossible();
 
 private slots:
     void cancel();
