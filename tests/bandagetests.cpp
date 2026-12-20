@@ -113,6 +113,8 @@ private slots:
     void treeLayoutExceptions();
     void branchedCycleLayout();
     void shortBranchedCycle();
+    void bubbleTreeLayout_data();
+    void bubbleTreeLayout();
     void untwistSplit_data();
     void untwistSplit();
     void layoutCancelled();
@@ -1956,6 +1958,66 @@ void BandageTests::shortBranchedCycle()
     QCOMPARE(QLineF(point(a), point(b)).length(), 10.0);
     QCOMPARE(QLineF(point(x), point(y)).length(), std::sqrt(200.0));
     QVERIFY(QLineF(point(b), point(x)).length() > 15.0);
+}
+
+void BandageTests::bubbleTreeLayout_data()
+{
+    QTest::addColumn<bool>("branched");
+    QTest::newRow("chain") << false;
+    QTest::newRow("branched") << true;
+}
+
+void BandageTests::bubbleTreeLayout()
+{
+    QFETCH(bool, branched);
+    ogdf::Graph graph;
+    auto a = graph.newNode();
+    auto b = graph.newNode();
+    auto c = graph.newNode();
+    auto d = graph.newNode();
+    auto x = graph.newNode();
+    auto y = graph.newNode();
+    auto z = graph.newNode();
+    auto middle = graph.newNode();
+    graph.newEdge(graph.newNode(), a);
+    // Two arms with different lengths, one traversed in reverse.
+    graph.newEdge(a, x);
+    graph.newEdge(x, b);
+    auto long1 = graph.newEdge(b, y);
+    auto long2 = graph.newEdge(y, a);
+    graph.newEdge(b, middle);
+    graph.newEdge(middle, c);
+    if (branched)
+        graph.newEdge(middle, graph.newNode());
+    // One arm of the second bubble is a direct edge.
+    graph.newEdge(c, d);
+    graph.newEdge(c, z);
+    graph.newEdge(z, d);
+    graph.newEdge(d, graph.newNode());
+
+    ogdf::GraphAttributes positions(graph, ogdf::GraphAttributes::nodeGraphics |
+                                          ogdf::GraphAttributes::edgeGraphics);
+    ogdf::EdgeArray<double> lengths(graph, 10);
+    lengths[long1] = lengths[long2] = 20;
+    ogdf::FMMMLayout layout;
+    layout.unitEdgeLength(1);
+    layout.allowedPositions(ogdf::FMMMLayout::apAll);
+    layout.forceScalingFactor(1e-20);
+    layout.resizeDrawing(false);
+    auto point = [&](ogdf::node v) { return QPointF(positions.x(v), positions.y(v)); };
+    for (int seed : {1, 2, 3}) {
+        layout.randSeed(seed);
+        layout.call(positions, lengths);
+        QCOMPARE(QLineF(point(a), point(b)).length(), 30.0);
+        QCOMPARE(QLineF(point(c), point(d)).length(), 15.0);
+        // The longer arm bows twice as far on the opposite side.
+        QPointF mid = (point(a) + point(b)) / 2;
+        QVERIFY(QLineF(mid, point(x)).length() > 1);
+        QVERIFY(QLineF(mid - 2 * (point(x) - mid), point(y)).length() < 1e-8);
+        QVERIFY(QLineF((point(c) + point(d)) / 2, point(z)).length() > 1);
+        double span = QLineF(point(b), point(c)).length();
+        QCOMPARE(span, branched ? std::sqrt(300.0) : 20.0);
+    }
 }
 
 void BandageTests::untwistSplit_data()

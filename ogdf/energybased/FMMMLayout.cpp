@@ -341,14 +341,150 @@ static void placeBranchedCycle(Graph &G, NodeArray<NodeAttributes> &A,
 }
 
 
+// One link in the tree obtained by tracing through degree-two vertices.
+// Keep the start of each path so we can place its interior without copying it.
+struct BubbleLink {
+    node end;
+    int parent;
+    adjEntry first;
+    adjEntry second = nullptr;
+    int leaves = 0;
+    int nextLeaf = 0;
+};
+
+static bool findBubbleTree(Graph &G, const NodeArray<NodeAttributes> &A,
+                           const NodeArray<NodeAttributes> &reduced,
+                           std::vector<BubbleLink> &tree)
+{
+    node root;
+    forall_nodes(root, G)
+        if (root->degree() > 2)
+            break;
+    if (!root)
+        return false;
+
+    // Each path is traced once from each end. A second path from the
+    // same parent forms a bubble. Any other forward revisit leaves a cycle.
+    NodeArray<int> index(G, -1);
+    tree.push_back({root, -1, nullptr});
+    index[root] = 0;
+    for (int i = 0; i < int(tree.size()); ++i) {
+        adjEntry start;
+        forall_adj(start, tree[i].end) {
+            adjEntry a = start->twin();
+            while (a->theNode()->degree() == 2)
+                a = a->cyclicSucc()->twin();
+            node end = a->theNode();
+            int child = index[end];
+            if (child < 0) {
+                index[end] = int(tree.size());
+                tree.push_back({end, i, start});
+            } else if (child != tree[i].parent) {
+                if (tree[child].parent != i || tree[child].second)
+                    return false;
+                tree[child].second = start;
+            }
+        }
+    }
+
+    // Do not overlook extra loops or parallel edges removed by OGDF.
+    node v;
+    forall_nodes(v, G)
+        if (reduced[A[v].get_original_node()].get_original_node()->degree() != v->degree())
+            return false;
+    return true;
+}
+
+
+static double armLength(adjEntry a, const EdgeArray<EdgeAttributes> &E)
+{
+    double length = 0;
+    do {
+        length += E[a->theEdge()].get_length();
+        a = a->twin()->cyclicSucc();
+    } while (a->theNode()->degree() == 2);
+    return length;
+}
+
+
+// Place the interior vertices in path order along a shallow parabola.
+// A zero slope gives a straight path.
+static void placeArm(adjEntry a, double length, double slope, DPoint delta,
+                     NodeArray<NodeAttributes> &A, const EdgeArray<EdgeAttributes> &E)
+{
+    DPoint start = A[a->theNode()].get_position();
+    double distance = 0;
+    while (a->twinNode()->degree() == 2) {
+        distance += E[a->theEdge()].get_length();
+        double t = distance / length;
+        double offset = slope * t * (1 - t);
+        a = a->twin()->cyclicSucc();
+        A[a->theNode()].set_position(start + DPoint(t * delta.m_x - offset * delta.m_y,
+                                                   t * delta.m_y + offset * delta.m_x));
+    }
+}
+
+
+static void placeBubbleTree(std::vector<BubbleLink> &tree, NodeArray<NodeAttributes> &A,
+                            const EdgeArray<EdgeAttributes> &E, std::minstd_rand &rng)
+{
+    // Count leaves and subdivide the circle just as for a plain tree.
+    for (size_t i = tree.size() - 1; i > 0; --i) {
+        BubbleLink &link = tree[i];
+        if (!link.leaves)
+            link.leaves = 1;
+        tree[link.parent].leaves += link.leaves;
+    }
+    const double step = 2 * Math::pi / tree.front().leaves;
+    // Stay inside half a leaf's angular sector at both ends of every
+    // bubble. Limit the slope to 45 degrees even on a straight chain.
+    const double slope = std::tan(std::min(step / 2, Math::pi / 4));
+    A[tree.front().end].set_position(DPoint(0, 0));
+    std::vector<size_t> siblings;
+    for (size_t i = 1; i < tree.size();) {
+        // Children of the same parent are consecutive in traversal order.
+        int parent = tree[i].parent;
+        BubbleLink &p = tree[parent];
+        siblings.clear();
+        while (i < tree.size() && tree[i].parent == parent)
+            siblings.push_back(i++);
+        std::shuffle(siblings.begin(), siblings.end(), rng);
+        for (size_t j : siblings) {
+            BubbleLink &link = tree[j];
+            link.nextLeaf = p.nextLeaf;
+            p.nextLeaf += link.leaves;
+            double angle = step * (link.nextLeaf + 0.5 * link.leaves);
+            double first = armLength(link.first, E);
+            double second = link.second ? armLength(link.second, E) : first;
+            double span = (first + second) / 2;
+            DPoint delta(span * cos(angle), span * sin(angle));
+            A[link.end].set_position(A[p.end].get_position() + delta);
+
+            // Put the longer arm further from the chord. Either arm
+            // may be a single edge with no interior vertices.
+            double bend = link.second ? slope / std::max(first, second) : 0;
+            placeArm(link.first, first, bend * first, delta, A, E);
+            if (link.second)
+                placeArm(link.second, second, -bend * second, delta, A, E);
+        }
+    }
+}
+
+
 static bool placeBranchedComponent(Graph &G, NodeArray<NodeAttributes> &A,
                                    const EdgeArray<EdgeAttributes> &E,
-                                   const NodeArray<NodeAttributes> &reduced, std::minstd_rand &rng)
+                                   const NodeArray<NodeAttributes> &reduced,
+                                   std::minstd_rand &rng, std::minstd_rand &bubbleRng)
 {
     // A connected component with n vertices has n-1 edges for a tree,
     // n for a single cycle. Check the original degrees before simplification.
-    if (G.numberOfEdges() > G.numberOfNodes())
-        return false;
+    if (G.numberOfEdges() > G.numberOfNodes()) {
+        std::vector<BubbleLink> tree;
+        if (!findBubbleTree(G, A, reduced, tree))
+            return false;
+        placeBubbleTree(tree, A, E, bubbleRng);
+        return true;
+    }
     long long degreeSum = 0;
     node root = nullptr;
     node v;
@@ -388,6 +524,8 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 
     Array<bool> placed(number_of_components);
     std::minstd_rand rng(randSeed());
+    // Bubble placement should not change branch ordering in other components.
+    std::minstd_rand bubbleRng(randSeed());
     for (int i = 0; i < number_of_components; ++i) {
         placed[i] = placeSimpleComponent(G_sub[i], A_sub[i], E_sub[i], A);
         if (placed[i])
@@ -397,7 +535,7 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
         // coordinates for this component and run the usual optimisation.
         InitialPlacementForces placement = initialPlacementForces();
         if ((placement == ipfRandomTime || placement == ipfRandomRandIterNr) &&
-            placeBranchedComponent(G_sub[i], A_sub[i], E_sub[i], A, rng))
+            placeBranchedComponent(G_sub[i], A_sub[i], E_sub[i], A, rng, bubbleRng))
             placement = ipfKeepPositions;
         call_MULTILEVEL_step_for_subGraph(G_sub[i], A_sub[i], E_sub[i], placement);
     }
