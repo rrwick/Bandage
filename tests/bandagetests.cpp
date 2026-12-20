@@ -36,6 +36,7 @@
 #include <QDebug>
 #include "ogdf/basic/Graph.h"
 #include "ogdf/basic/GraphAttributes.h"
+#include "ogdf/energybased/FMMMLayout.h"
 #include "../graph/assemblygraph.h"
 #include "../program/batchedsvggenerator.h"
 #include "../program/imagewriter.h"
@@ -108,6 +109,8 @@ private slots:
     void progressDialogClose();
     void simpleComponentLayout_data();
     void simpleComponentLayout();
+    void untwistSplit_data();
+    void untwistSplit();
     void layoutCancelled();
     void quitDuringLayout();
     void tabOrder();
@@ -1794,6 +1797,77 @@ void BandageTests::simpleComponentLayout()
     g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
     g_assemblyGraph->layoutGraph();
     checkRing(points(positiveFirst("3") ? "3+" : "3-"), {15, 15, 12});
+}
+
+void BandageTests::untwistSplit_data()
+{
+    QTest::addColumn<int>("tailIndex");
+    QTest::addColumn<bool>("reverseArm");
+    QTest::addColumn<bool>("crossed");
+    QTest::newRow("paths 1 and 2") << 2 << false << true;
+    QTest::newRow("paths 1 and 3") << 1 << false << true;
+    QTest::newRow("paths 2 and 3") << 0 << false << true;
+    QTest::newRow("reversed arm") << 0 << true << true;
+    QTest::newRow("already clear") << 0 << true << false;
+}
+
+void BandageTests::untwistSplit()
+{
+    QFETCH(int, tailIndex);
+    QFETCH(bool, reverseArm);
+    QFETCH(bool, crossed);
+    ogdf::Graph graph;
+    ogdf::GraphAttributes positions(graph, ogdf::GraphAttributes::nodeGraphics |
+                                          ogdf::GraphAttributes::edgeGraphics);
+    auto vertex = [&](double x, double y) {
+        auto v = graph.newNode();
+        positions.x(v) = x;
+        positions.y(v) = y;
+        return v;
+    };
+    auto split = vertex(20, 20);
+    auto tail = vertex(10, 20);
+    auto a = vertex(30, 10);
+    auto b = vertex(30, 30);
+    auto c = vertex(40, crossed ? 30 : 10);
+    auto d = vertex(40, crossed ? 10 : 30);
+    auto join = vertex(50, 20);
+
+    // Insert the tail in each possible slot in the split's adjacency list.
+    if (tailIndex == 0) graph.newEdge(tail, split);
+    if (reverseArm) graph.newEdge(a, split);
+    else graph.newEdge(split, a);
+    if (tailIndex == 1) graph.newEdge(tail, split);
+    graph.newEdge(split, b);
+    if (tailIndex == 2) graph.newEdge(tail, split);
+    graph.newEdge(a, c);
+    graph.newEdge(c, join);
+    graph.newEdge(b, d);
+    graph.newEdge(d, join);
+    // A four-way join prevents a second attempt from the opposite end.
+    graph.newEdge(join, vertex(60, 10));
+    graph.newEdge(join, vertex(60, 30));
+
+    // Following either direction around a loop must stop back at its junction.
+    auto top = vertex(0, 10);
+    auto bottom = vertex(0, 30);
+    graph.newEdge(tail, top);
+    graph.newEdge(top, bottom);
+    graph.newEdge(bottom, tail);
+
+    // Keep the supplied geometry effectively fixed apart from untwisting
+    // and the translation applied by component packing.
+    ogdf::FMMMLayout layout;
+    layout.initialPlacementForces(ogdf::FMMMLayout::ipfKeepPositions);
+    layout.forceScalingFactor(1e-20);
+    layout.resizeDrawing(false);
+    layout.stepsForRotatingComponents(0);
+    layout.call(positions);
+    QVERIFY(positions.y(a) < positions.y(b));
+    QCOMPARE(positions.y(c), positions.y(a));
+    QCOMPARE(positions.y(d), positions.y(b));
+    QCOMPARE(positions.y(top), positions.y(a));
+    QCOMPARE(positions.y(bottom), positions.y(b));
 }
 
 //A cancelled layout should still give a usable drawing, and the graph can then

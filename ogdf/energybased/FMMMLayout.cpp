@@ -298,7 +298,8 @@ void FMMMLayout::call_FORCE_CALCULATION_step(
 		set_average_ideal_edgelength(G,E);//needed for easy scaling of the forces
 		make_initialisations_for_rep_calc_classes(G);
 
-		//If cancelled, still do one iteration so each level gets a basic layout.
+        constexpr int untwistInterval = 10;
+        //If cancelled, still do one iteration so each level gets a basic layout.
 		while( (iter == 1 || !m_cancelled) &&
 			(((stopCriterion() == scFixedIterations)&&(iter <= max_mult_iter)) ||
 			((stopCriterion() == scThreshold)&&(actforcevectorlength >= threshold())&&
@@ -307,13 +308,18 @@ void FMMMLayout::call_FORCE_CALCULATION_step(
 			(actforcevectorlength >= threshold()))) )
 		{//while
 			calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,iter,0);
+            // Only the finest level has the original split paths.
+            if (act_level == 0 && iter % untwistInterval == 0)
+                fixTwistedSplits(G, A);
 			if(stopCriterion() != scFixedIterations)
 				actforcevectorlength = get_average_forcevector_length(G,F);
 			iter++;
 		}//while
 
         if(act_level == 0) {
-            fixTwistedSplits(G, A);
+            // Also check a final partial interval if the layout converged early.
+            if ((iter - 1) % untwistInterval != 0)
+                fixTwistedSplits(G, A);
 			call_POSTPROCESSING_step(G,A,E,F,F_attr,F_rep,last_node_movement);
         }
 
@@ -1731,7 +1737,7 @@ void FMMMLayout::fixTwistedSplits(Graph &G, NodeArray<NodeAttributes>& A) {
             std::vector<node> * path2 = 0;
             if (direction1Finish == direction2Finish && direction1Steps == direction2Steps && direction1Finish != direction3Finish) {
                 path1 = &direction1Path;
-                path2 = &direction1Path;
+                path2 = &direction2Path;
             }
             else if (direction1Finish == direction3Finish && direction1Steps == direction3Steps && direction1Finish != direction2Finish) {
                 path1 = &direction1Path;
@@ -1791,10 +1797,9 @@ std::vector<node> FMMMLayout::getAdjacentNodesExcluding(node v, node ex) {
     std::vector<node> adjacentNodes;
     ogdf::edge e;
     forall_adj_edges(e, v) {
-        if (e->source() != v && e->source() != ex)
-            adjacentNodes.push_back(e->source());
-        if (e->target() != v && e->source() != ex)
-            adjacentNodes.push_back(e->target());
+        node neighbour = e->opposite(v);
+        if (neighbour != v && neighbour != ex)
+            adjacentNodes.push_back(neighbour);
     }
     return adjacentNodes;
 }
