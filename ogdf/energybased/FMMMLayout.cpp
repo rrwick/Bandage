@@ -156,18 +156,15 @@ void FMMMLayout::call(
 
 
 // Each Bandage segment and each connection has an ideal length in E.
-// A connected, simple graph of maximum degree two is a path or a cycle.
+// Count distinct neighbours after simplification. A self-loop or parallel
+// return edge adds no vertex to position on the path or cycle.
 static bool placeSimpleComponent(Graph &G, NodeArray<NodeAttributes> &A,
-                                const EdgeArray<EdgeAttributes> &E,
-                                const NodeArray<NodeAttributes> &reduced)
+                                const EdgeArray<EdgeAttributes> &E)
 {
     node start = nullptr;
     node v;
     forall_nodes(v, G) {
-        // Check the input too. Simplification can hide a branch by dropping
-        // a self-loop or merging a short node with its closing edge.
-        node original = reduced[A[v].get_original_node()].get_original_node();
-        if (original->degree() > 2 || v->degree() == 0)
+        if (v->degree() > 2 || v->degree() == 0)
             return false;
         if (v->degree() == 1 && (!start || A[v].get_x() < A[start].get_x()))
             start = v;  // Prefer the leftmost end in explicit linear mode.
@@ -579,7 +576,7 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
     // Bubble placement should not change branch ordering in other components.
     std::minstd_rand bubbleRng(randSeed());
     for (int i = 0; i < number_of_components; ++i) {
-        placed[i] = placeSimpleComponent(G_sub[i], A_sub[i], E_sub[i], A);
+        placed[i] = placeSimpleComponent(G_sub[i], A_sub[i], E_sub[i]);
         if (placed[i])
             continue;
 

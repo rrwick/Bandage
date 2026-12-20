@@ -1724,9 +1724,11 @@ void BandageTests::simpleComponentLayout()
     graph.write("S\t1\t*\tLN:i:45\nS\t2\t*\tLN:i:20\nL\t1\t+\t2\t-\t0M\n"
                 "S\t3\t*\tLN:i:30\nL\t3\t+\t3\t+\t0M\n"
                 "S\t4\t*\tLN:i:40\nS\t5\t*\tLN:i:15\nL\t4\t+\t5\t-\t0M\nL\t5\t-\t4\t+\t0M\n"
+                "L\t5\t+\t5\t+\t0M\n"
                 "S\t6\t*\tLN:i:12\nL\t6\t+\t6\t+\t0M\n"
                 "S\t7\t*\tLN:i:2000\n"
-                "S\t8\t*\tLN:i:10\nS\t9\t*\tLN:i:60\nL\t8\t+\t8\t+\t0M\nL\t8\t+\t9\t+\t0M\n");
+                "S\t8\t*\tLN:i:10\nS\t9\t*\tLN:i:60\nS\t10\t*\tLN:i:15\n"
+                "L\t8\t+\t8\t+\t0M\nL\t8\t+\t9\t+\t0M\nL\t10\t+\t8\t+\t0M\n");
     graph.close();
     QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
     g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
@@ -1774,6 +1776,14 @@ void BandageTests::simpleComponentLayout()
     QCOMPARE(shortLoop.last() - shortLoop.first(), QPointF(12, 0));
     QVERIFY(qAbs(shortLoop.first().y() - line.first().y()) >= g_settings->componentSeparation.val);
 
+    // A one-segment node with a return edge in the middle of a chain.
+    auto throughLoop = points("10+") + points("8+") + points("9+");
+    const QList<double> loopOffsets = {0, 15, 23, 33, 41, 61, 81, 101};
+    QCOMPARE(throughLoop.size(), loopOffsets.size());
+    const int direction = throughLoop.first().x() < throughLoop.last().x() ? 1 : -1;
+    for (int i = 0; i < throughLoop.size(); ++i)
+        QCOMPARE(throughLoop[i] - throughLoop.first(), QPointF(direction * loopOffsets[i], 0));
+
     // Verify the order and arc lengths around a triangle and an unequal ring.
     auto checkRing = [](const QList<QPointF> &ring, const QList<double> &arcs) {
         QCOMPARE(ring.size(), arcs.size());
@@ -1794,13 +1804,9 @@ void BandageTests::simpleComponentLayout()
     };
     // A short closing edge opens to a 45-degree bend.
     checkRing(points(positiveFirst("3") ? "3+" : "3-"), {15, 15, 10});
+    // The extra return edge on node 5 should leave the ring unchanged.
     auto ring = positiveFirst("4") ? points("4+") + points("5-") : points("4-") + points("5+");
     checkRing(ring, {20, 20, 8, 15, 8});
-
-    // A branch on a short loop must remain visible to the classifier.
-    auto *eight = g_assemblyGraph->m_deBruijnGraphNodes.value("8+");
-    auto *path = eight->inOgdf() ? eight->getOgdfNode() : eight->getReverseComplement()->getOgdfNode();
-    QCOMPARE(qMax(path->getFirst()->degree(), path->getLast()->degree()), 3);
 
     // A bend between 45 and 60 degrees keeps its requested closing length.
     g_assemblyGraph->clearOgdfGraphAndResetNodes();

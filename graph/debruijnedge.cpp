@@ -120,9 +120,8 @@ void DeBruijnEdge::addToOgdfGraph(ogdf::Graph * ogdfGraph, ogdf::EdgeArray<doubl
     else
         return; //Ending node or its reverse complement isn't in OGDF
 
-    // Keep a one-segment loop in the input degree counts so a branch off
-    // it cannot look like an open chain. OGDF merges the two parallel edges
-    // and averages their lengths, so give both the segment's length. The
+    // OGDF merges a one-segment node with its parallel return edge and
+    // averages their lengths, so give both the segment's length. The
     // graphics item still draws the return curve using the edge setting.
     double length = g_settings->edgeLength;
     if (m_startingNode == m_endingNode)
