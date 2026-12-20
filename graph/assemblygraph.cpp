@@ -56,7 +56,8 @@ AssemblyGraph::AssemblyGraph() :
     m_ogdfGraph = new ogdf::Graph();
     m_edgeArray = new ogdf::EdgeArray<double>(*m_ogdfGraph);
     m_graphAttributes = new ogdf::GraphAttributes(*m_ogdfGraph, ogdf::GraphAttributes::nodeGraphics |
-                                                  ogdf::GraphAttributes::edgeGraphics);
+                                                  ogdf::GraphAttributes::edgeGraphics |
+                                                  ogdf::GraphAttributes::edgeType);
     clearGraphInfo();
 }
 
@@ -2351,6 +2352,7 @@ QStringList AssemblyGraph::removeNullStringsFromList(QStringList in)
 void AssemblyGraph::layoutGraph()
 {
     ogdf::FMMMLayout fmmm;
+    fmmm.stiffness(g_settings->stiffness / 100.0);
     GraphLayoutWorker * graphLayoutWorker = new GraphLayoutWorker(&fmmm, m_graphAttributes, m_edgeArray,
                                                                   g_settings->graphLayoutQuality,
                                                                   useLinearLayout(),

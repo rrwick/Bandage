@@ -119,7 +119,7 @@ void FMMMLayout::call(GraphAttributes &GA, const EdgeArray<double> &edgeLength)
 		max_integer_position = pow(2.0,maxIntPosExponent());
 		init_ind_ideal_edgelength(G,A,E);
 		make_simple_loopfree(G,A,E,G_reduced,A_reduced,E_reduced);
-		call_DIVIDE_ET_IMPERA_step(G_reduced,A_reduced,E_reduced);
+		call_DIVIDE_ET_IMPERA_step(G_reduced,A_reduced,E_reduced,GA);
 		if(allowedPositions() != apAll)
 			make_positions_integer(G_reduced,A_reduced);
 		time_total = usedTime(t_total);
@@ -510,10 +510,61 @@ static bool placeBranchedComponent(Graph &G, NodeArray<NodeAttributes> &A,
 }
 
 
+void FMMMLayout::collectJoints(const Graph &component, const NodeArray<NodeAttributes> &local,
+                               const NodeArray<NodeAttributes> &reduced, const GraphAttributes &original,
+                               Joints &joints)
+{
+    auto inputNode = [&](node v) { return reduced[local[v].get_original_node()].get_original_node(); };
+    joints.clear();
+    node v;
+    forall_nodes(v, component) {
+        if (v->degree() < 2)
+            continue;
+
+        // Look up the segment before simplification, which can merge it
+        // with a parallel return edge on a one-segment loop.
+        node inside = nullptr;
+        bool internal = false;
+        adjEntry a;
+        forall_adj(a, inputNode(v)) {
+            if (original.type(a->theEdge()) == Graph::bandageSegment) {
+                if (inside) {
+                    internal = true;
+                    break;
+                }
+                inside = a->twinNode();
+            }
+        }
+        if (!inside)
+            continue;
+
+        // Interior vertices have exactly two segments. At an end there
+        // is one segment, paired with each connection but never two
+        // connections paired with each other.
+        forall_adj(a, v) {
+            if (inputNode(a->twinNode()) != inside)
+                continue;
+            adjEntry other;
+            forall_adj(other, v) {
+                if (other == a)
+                    continue;
+                // A connection with no fork at either end continues the
+                // chain. Use original degrees in case a loop was simplified.
+                const bool linear = internal || (inputNode(v)->degree() == 2 &&
+                                                 inputNode(other->twinNode())->degree() == 2);
+                joints.push_back({a->twinNode(), v, other->twinNode(), linear});
+            }
+            break;
+        }
+    }
+}
+
+
 void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 	Graph& G,
 	NodeArray<NodeAttributes>& A,
-	EdgeArray<EdgeAttributes>& E)
+	EdgeArray<EdgeAttributes>& E,
+    const GraphAttributes &original)
 {
 	NodeArray<int> component(G); //holds for each node the index of its component
 	number_of_components = connectedComponents(G,component);//calculate components of G
@@ -522,6 +573,7 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 	EdgeArray<EdgeAttributes>* E_sub = new EdgeArray<EdgeAttributes>[number_of_components];
 	create_maximum_connected_subGraphs(G,A,E,G_sub,A_sub,E_sub,component);
 
+    Joints joints;
     Array<bool> placed(number_of_components);
     std::minstd_rand rng(randSeed());
     // Bubble placement should not change branch ordering in other components.
@@ -537,7 +589,9 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
         if ((placement == ipfRandomTime || placement == ipfRandomRandIterNr) &&
             placeBranchedComponent(G_sub[i], A_sub[i], E_sub[i], A, rng, bubbleRng))
             placement = ipfKeepPositions;
-        call_MULTILEVEL_step_for_subGraph(G_sub[i], A_sub[i], E_sub[i], placement);
+        if (m_stiffness > 0)
+            collectJoints(G_sub[i], A_sub[i], A, original, joints);
+        call_MULTILEVEL_step_for_subGraph(G_sub[i], A_sub[i], E_sub[i], placement, joints);
     }
 
 	pack_subGraph_drawings(A,G_sub,A_sub,placed);
@@ -549,8 +603,9 @@ void FMMMLayout::call_MULTILEVEL_step_for_subGraph(
 	Graph& G,
 	NodeArray<NodeAttributes>& A,
 	EdgeArray<EdgeAttributes>& E,
-	InitialPlacementForces placement)
+	InitialPlacementForces placement, const Joints &joints)
 {
+    const Joints noJoints;
 	Multilevel Mult;
 
 	int max_level = 30;//sufficient for all graphs with upto pow(2,30) nodes!
@@ -575,7 +630,7 @@ void FMMMLayout::call_MULTILEVEL_step_for_subGraph(
 			update_boxlength_and_cornercoordinate(*G_mult_ptr[i],*A_mult_ptr[i]);
 		}
 		call_FORCE_CALCULATION_step(*G_mult_ptr[i],*A_mult_ptr[i],*E_mult_ptr[i],
-				 i,max_level);
+				 i,max_level,i == 0 ? joints : noJoints);
 	}
 	Mult.delete_multilevel_representations(G_mult_ptr,A_mult_ptr,E_mult_ptr,max_level);
 }
@@ -586,7 +641,7 @@ void FMMMLayout::call_FORCE_CALCULATION_step(
 	NodeArray<NodeAttributes>&A,
 	EdgeArray<EdgeAttributes>& E,
 	int act_level,
-	int max_level)
+	int max_level, const Joints &joints)
 {
 	const int ITERBOUND = 10000;//needed to guarantee termination if
 							 //stopCriterion() == scThreshold
@@ -614,7 +669,7 @@ void FMMMLayout::call_FORCE_CALCULATION_step(
 			((stopCriterion() == scFixedIterationsOrThreshold)&&(iter <= max_mult_iter) &&
 			(actforcevectorlength >= threshold()))) )
 		{//while
-			calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,iter,0);
+			calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,iter,0,joints);
             // Only the finest level has the original split paths.
             if (act_level == 0 && iter % untwistInterval == 0)
                 fixTwistedSplits(G, A);
@@ -627,7 +682,7 @@ void FMMMLayout::call_FORCE_CALCULATION_step(
             // Also check a final partial interval if the layout converged early.
             if ((iter - 1) % untwistInterval != 0)
                 fixTwistedSplits(G, A);
-			call_POSTPROCESSING_step(G,A,E,F,F_attr,F_rep,last_node_movement);
+			call_POSTPROCESSING_step(G,A,E,F,F_attr,F_rep,last_node_movement,joints);
         }
 
 		deallocate_memory_for_rep_calc_classes();
@@ -642,10 +697,10 @@ void FMMMLayout::call_POSTPROCESSING_step(
 	NodeArray<DPoint>& F,
 	NodeArray<DPoint>& F_attr,
 	NodeArray<DPoint>& F_rep,
-	NodeArray<DPoint>& last_node_movement)
+	NodeArray<DPoint>& last_node_movement, const Joints &joints)
 {
 	for(int i = 1; i<= 10 && !m_cancelled; i++)
-		calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,i,1);
+		calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,i,1,joints);
 
 	if((resizeDrawing() == true))
 	{
@@ -654,7 +709,7 @@ void FMMMLayout::call_POSTPROCESSING_step(
 	}
 
 	for(int i = 1; i<= fineTuningIterations() && !m_cancelled; i++)
-		calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,i,2);
+		calculate_forces(G,A,E,F,F_attr,F_rep,last_node_movement,i,2,joints);
 
 	if((resizeDrawing() == true))
 		adapt_drawing_to_ideal_average_edgelength(G,A,E);
@@ -1466,6 +1521,47 @@ inline int FMMMLayout::get_max_mult_iter(int act_level, int max_level, int node_
 
 //-------------------------- functions for force calculation ---------------------------
 
+void FMMMLayout::addBendingForces(const Joints &joints, const NodeArray<NodeAttributes> &A,
+                                   NodeArray<DPoint> &forces)
+{
+    const double strength = 2.0 * m_stiffness * m_stiffness;
+    const double minSquared = 0.25 * average_ideal_edgelength * average_ideal_edgelength;
+    for (const Joint &j : joints) {
+        const DPoint centre = A[j.centre].get_position();
+        const DPoint a = centre - A[j.first].get_position();
+        const DPoint b = A[j.last].get_position() - centre;
+        const double aa = a.m_x * a.m_x + a.m_y * a.m_y;
+        const double bb = b.m_x * b.m_x + b.m_y * b.m_y;
+        if (aa == 0 || bb == 0)
+            continue;
+
+        const double bend = std::max(0.0, 1.0 - (a.m_x * b.m_x + a.m_y * b.m_y) / std::sqrt(aa * bb));
+        double correction;
+        if (j.linear) {
+            // The distance between the two unit directions is approximately
+            // the turn in radians for small angles. Give a free tip a little
+            // more pull so it follows the preceding segment as it turns.
+            const bool freeTip = j.first->degree() == 1 || j.last->degree() == 1;
+            correction = (freeTip ? 3.0 : 2.0) * std::sqrt(2.0 * bend);
+        } else {
+            // At a branch keep the gentler response below 90 degrees
+            // so sibling branches can spread out.
+            correction = bend * std::min(1.0, bend);
+        }
+        const double torque = std::copysign(strength * correction, a.m_x * b.m_y - a.m_y * b.m_x);
+
+        // Rotate each arm about the joint. Limit leverage on short segments
+        // and balance the two endpoint forces at the centre.
+        const double left = torque / std::max(aa, minSquared);
+        const double right = torque / std::max(bb, minSquared);
+        const DPoint first(a.m_y * left, -a.m_x * left);
+        const DPoint last(b.m_y * right, -b.m_x * right);
+        forces[j.first] = forces[j.first] + first;
+        forces[j.last] = forces[j.last] + last;
+        forces[j.centre] = forces[j.centre] - first - last;
+    }
+}
+
 inline void FMMMLayout::calculate_forces(
 	Graph& G,
 	NodeArray<NodeAttributes>& A,
@@ -1475,11 +1571,17 @@ inline void FMMMLayout::calculate_forces(
 	NodeArray<DPoint>& F_rep,
 	NodeArray<DPoint>& last_node_movement,
 	int iter,
-	int fine_tuning_step)
+	int fine_tuning_step, const Joints &joints)
 {
 	if(allowedPositions() != apAll)
 		make_positions_integer(G,A);
-	calculate_attractive_forces(G,A,E,F_attr);
+    // Fine tuning reduces repulsion just when competing angular forces
+    // can squeeze a short segment almost flat.
+    const double compressionStrength = fine_tuning_step == 2 && !joints.empty()
+            ? 12.0 * m_stiffness * m_stiffness : 0.0;
+	calculate_attractive_forces(G,A,E,F_attr,compressionStrength);
+    if (!joints.empty())
+        addBendingForces(joints, A, F_attr);
 	calculate_repulsive_forces(G,A,F_rep);
 	add_attr_rep_forces(G,F_attr,F_rep,F,iter,fine_tuning_step);
 	prevent_oscilations(G,F,last_node_movement,iter);
@@ -1608,7 +1710,8 @@ void FMMMLayout::calculate_attractive_forces(
 	Graph& G,
 	NodeArray<NodeAttributes> & A,
 	EdgeArray<EdgeAttributes> & E,
-	NodeArray<DPoint>& F_attr)
+	NodeArray<DPoint>& F_attr,
+	double compressionStrength)
 {
 	numexcept N;
 	edge e;
@@ -1631,7 +1734,16 @@ void FMMMLayout::calculate_attractive_forces(
 			f_u = nullpoint;
 		else if(!N.f_near_machine_precision(norm_v_minus_u,f_u))
 		{
-			scalar = f_attr_scalar(norm_v_minus_u,E[e].get_length())/norm_v_minus_u;
+            const double ideal = E[e].get_length();
+            scalar = f_attr_scalar(norm_v_minus_u, ideal) / norm_v_minus_u;
+            // The standard spring weakens again as the distance approaches
+            // zero. Add a one-sided spring below 95% of the requested length.
+            // Bound its stiffness relative to FMMM's movement scale.
+            if (compressionStrength > 0 && norm_v_minus_u < 0.95 * ideal) {
+                const double scale = std::max(ideal, 0.5 * average_ideal_edgelength);
+                scalar -= compressionStrength * (0.95 * ideal - norm_v_minus_u)
+                        / (norm_v_minus_u * scale * scale);
+            }
 			f_u.m_x = scalar * vector_v_minus_u.m_x;
 			f_u.m_y = scalar * vector_v_minus_u.m_y;
 		}

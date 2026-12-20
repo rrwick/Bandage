@@ -125,6 +125,7 @@ void DeBruijnNode::addToOgdfGraph(ogdf::Graph * ogdfGraph, ogdf::GraphAttributes
         if (i > 0)
         {
             ogdf::edge newEdge = ogdfGraph->newEdge(previousNode, newNode);
+            graphAttributes->type(newEdge) = ogdf::Graph::bandageSegment;
             (*edgeArray)[newEdge] = drawnLengthPerEdge;
         }
 

@@ -719,7 +719,8 @@ public:
 	enum EdgeType {
 		association = 0,
 		generalization = 1,
-		dependency = 2
+		dependency = 2,
+		bandageSegment = 3
 	}; // should be more flexible, standard, dissect, expand
 
 	//! The type of nodes.

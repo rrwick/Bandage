@@ -52,6 +52,7 @@
 #define OGDF_FMMMLAYOUT_H
 
 #include <atomic>
+#include <vector>
 #include "../ogdf/basic/Graph.h"
 #include "../ogdf/cluster/ClusterGraphAttributes.h"
 #include "../ogdf/module/LayoutModule.h"
@@ -760,6 +761,9 @@ public:
 	//Added for Bandage: finish the layout early. Safe to call from another thread.
 	void cancel() { m_cancelled = true; }
 
+    // Bandage joint stiffness, from 0 (off) to 1.
+    void stiffness(double value) { m_stiffness = value; }
+
 	//! Returns the scaling factor for the forces.
 	double forceScalingFactor() const { return m_forceScalingFactor; }
 
@@ -1014,20 +1018,35 @@ private:
 	NMM NM; //!< Class for repulsive force calculation.
 
 
+    // Bandage paths only exist at the finest level of each component.
+    struct Joint {
+        node first, centre, last;
+        bool linear;
+    };
+    using Joints = std::vector<Joint>;
+    double m_stiffness = 0;
+
+    void collectJoints(const Graph &component, const NodeArray<NodeAttributes> &local,
+                       const NodeArray<NodeAttributes> &reduced, const GraphAttributes &original,
+                       Joints &joints);
+    void addBendingForces(const Joints &joints, const NodeArray<NodeAttributes> &A,
+                          NodeArray<DPoint> &forces);
+
 	//------------------- most important functions ----------------------------
 
 	//! Calls the divide (decomposition into connected components) and impera (drawing and packing of the componenets) step.
 	void call_DIVIDE_ET_IMPERA_step(
 		Graph& G,
 		NodeArray<NodeAttributes>& A,
-		EdgeArray<EdgeAttributes>& E);
+		EdgeArray<EdgeAttributes>& E,
+        const GraphAttributes &original);
 
 	//! Calls the multilevel step for subGraph \a G.
 	void call_MULTILEVEL_step_for_subGraph(
 		Graph& G,
 		NodeArray<NodeAttributes>& A,
 		EdgeArray<EdgeAttributes>& E,
-		InitialPlacementForces placement);
+		InitialPlacementForces placement, const Joints &joints);
 
 	//! Calls the force calculation step for \a G, \a A, \a E.
 	/**
@@ -1040,7 +1059,7 @@ private:
 		NodeArray<NodeAttributes>& A,
 		EdgeArray<EdgeAttributes>& E,
 		int act_level,
-		int max_level);
+		int max_level, const Joints &joints);
 
 	//! Calls the postprocessing step.
 	void call_POSTPROCESSING_step(
@@ -1050,7 +1069,7 @@ private:
 		NodeArray<DPoint>& F,
 		NodeArray<DPoint>& F_attr,
 		NodeArray<DPoint>& F_rep,
-		NodeArray<DPoint>& last_node_movement);
+		NodeArray<DPoint>& last_node_movement, const Joints &joints);
 
 
 	//---------------- functions for pre/pos-processing -----------------------------
@@ -1235,7 +1254,7 @@ private:
 		NodeArray<DPoint>& F_rep,
 		NodeArray<DPoint>& last_node_movement,
 		int iter,
-		int fine_tuning_step);
+		int fine_tuning_step, const Joints &joints);
 
 	//! The length of the computational box in the first iteration is set (down left corner is at (0,0).
 	void init_boxlength_and_cornercoordinate(Graph& G,NodeArray<NodeAttributes>& A);
@@ -1281,7 +1300,8 @@ private:
 		Graph& G,
 		NodeArray<NodeAttributes> & A,
 		EdgeArray<EdgeAttributes>& E,
-		NodeArray<DPoint>& F_attr);
+		NodeArray<DPoint>& F_attr,
+		double compressionStrength);
 
 	//! Returns the attractive force scalar.
 	double f_attr_scalar (double d,double ind_ideal_edge_length);

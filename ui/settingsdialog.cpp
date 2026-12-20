@@ -176,6 +176,7 @@ void SettingsDialog::loadOrSaveSettingsToOrFromWidgets(bool setWidgets, Settings
     doubleFunctionPointer(&settings->doubleModeNodeSeparation, ui->doubleModeNodeSeparationSpinBox, false);
     doubleFunctionPointer(&settings->nodeSegmentLength, ui->nodeSegmentLengthSpinBox, false);
     doubleFunctionPointer(&settings->componentSeparation, ui->componentSeparationSpinBox, false);
+    intFunctionPointer(&settings->stiffness, ui->stiffnessSpinBox);
     doubleFunctionPointer(&settings->depthEffectOnWidth, ui->depthEffectOnWidthSpinBox, true);
     doubleFunctionPointer(&settings->depthPower, ui->depthPowerSpinBox, false);
     doubleFunctionPointer(&settings->edgeWidth, ui->edgeWidthSpinBox, false);
@@ -303,6 +304,10 @@ void SettingsDialog::setInfoTexts()
     ui->graphLayoutQualityInfoText->setInfoText("This controls how much time the graph layout algorithm spends on positioning the graph components.<br><br>"
                                                 "Low values are faster and recommended for big assembly graphs. Higher values may result in smoother, more pleasing layouts.<br><br>"
                                                 "The graph must be redrawn to see the effect of changing this setting.");
+    ui->stiffnessInfoText->setInfoText("Higher stiffness encourages straighter nodes and gentler bends where edges meet node ends. "
+                                       "At a fork, each branch tends to follow the direction of the node.<br><br>"
+                                       "At 0% this effect is off. At 100% it is strongest and may bring branches closer together.<br><br>"
+                                       "Redraw the graph to see the effect. Simple chains and circles are unchanged.");
     ui->linearLayoutInfoText->setInfoText("Enable this option if the graph is ordered in a linear fashion, e.g. for a MSA graph.<br><br>"
                                           "When on, Bandage will sort the nodes by name (numerically or alphabetically) and initialise the graph layout left-to-right, resulting in a more linear layout.<br><br>"
                                           "This type of layout is automatically used when viewing plain FASTA files in Bandage.");

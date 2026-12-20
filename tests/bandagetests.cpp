@@ -30,6 +30,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QSpinBox>
 #include <QSvgGenerator>
 #include <QTableWidget>
 #include <QWindow>
@@ -51,6 +52,7 @@
 #include "../ui/mygraphicsview.h"
 #include "../ui/myprogressdialog.h"
 #include "../ui/querypathsdialog.h"
+#include "../ui/settingsdialog.h"
 #include "../ui/tablewidgetitemname.h"
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
@@ -109,6 +111,9 @@ private slots:
     void progressDialogClose();
     void simpleComponentLayout_data();
     void simpleComponentLayout();
+    void layoutStiffness();
+    void stiffLayoutFreeTipAndShortSegment();
+    void stiffnessSettings();
     void treeLayout();
     void treeLayoutExceptions();
     void branchedCycleLayout();
@@ -1803,6 +1808,97 @@ void BandageTests::simpleComponentLayout()
     g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
     g_assemblyGraph->layoutGraph();
     checkRing(points(positiveFirst("3") ? "3+" : "3-"), {15, 15, 12});
+}
+
+void BandageTests::layoutStiffness()
+{
+    createGlobals();
+    // A symmetric fork, with one branch on the reverse strand.
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\t*\tLN:i:10\nS\t2\t*\tLN:i:10\nS\t3\t*\tLN:i:10\n"
+                "L\t1\t+\t2\t+\t0M\nL\t1\t+\t3\t-\t0M\n");
+    graph.close();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
+    g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
+    g_settings->manualNodeLengthPerMegabase = 1000000;
+    g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
+
+    auto *positions = g_assemblyGraph->m_graphAttributes;
+    auto point = [&](ogdf::node v) { return QPointF(positions->x(v), positions->y(v)); };
+    auto path = [](QString name) { return g_assemblyGraph->m_deBruijnGraphNodes.value(name)->getOgdfNode(); };
+    auto *stem = path("1+");
+    auto left = path("2+")->getFirst();
+    auto right = path("3+")->getLast();
+    auto turn = [&](ogdf::node end) {
+        QLineF incoming(point(stem->getFirst()), point(stem->getLast()));
+        QLineF outgoing(point(stem->getLast()), point(end));
+        double angle = incoming.angleTo(outgoing);
+        return qMin(angle, 360.0 - angle);
+    };
+
+    for (int stiffness : {0, 100, 0}) {
+        g_settings->stiffness = stiffness;
+        g_assemblyGraph->layoutGraph();
+        for (auto end : {left, right}) {
+            if (stiffness == 0)
+                QVERIFY(turn(end) > 60 && turn(end) < 80);
+            else
+                QVERIFY(turn(end) > 20 && turn(end) < 50);
+        }
+        // Sibling arms can form an acute angle without collapsing together.
+        if (stiffness)
+            QVERIFY(QLineF(point(left), point(right)).length() > 5);
+    }
+}
+
+void BandageTests::stiffLayoutFreeTipAndShortSegment()
+{
+    createGlobals();
+    // Both ends of the short second node connect to the same end of
+    // the first. This puts competing angular forces on the short segment.
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\t*\tLN:i:21\nS\t2\t*\tLN:i:5\nS\t3\t*\tLN:i:5\nS\t4\t*\tLN:i:5\n"
+                "L\t1\t+\t2\t+\t0M\nL\t1\t+\t2\t-\t0M\n"
+                "L\t2\t+\t3\t+\t0M\nL\t3\t+\t4\t+\t0M\n");
+    graph.close();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
+    g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
+    g_settings->manualNodeLengthPerMegabase = 1000000;
+    g_settings->stiffness = 100;
+    g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
+    g_assemblyGraph->layoutGraph();
+
+    auto *positions = g_assemblyGraph->m_graphAttributes;
+    auto point = [&](ogdf::node v) { return QPointF(positions->x(v), positions->y(v)); };
+    auto *tip = g_assemblyGraph->m_deBruijnGraphNodes.value("1+")->getOgdfNode();
+    auto *shortNode = g_assemblyGraph->m_deBruijnGraphNodes.value("2+")->getOgdfNode();
+    QCOMPARE(tip->m_ogdfNodes.size(), size_t(3));
+    QLineF first(point(tip->getFirst()), point(tip->getSecond()));
+    QLineF second(point(tip->getSecond()), point(tip->getLast()));
+    const double turn = first.angleTo(second);
+    QVERIFY(qMin(turn, 360.0 - turn) < 5);
+    QVERIFY(QLineF(point(shortNode->getFirst()), point(shortNode->getLast())).length() > 3);
+}
+
+void BandageTests::stiffnessSettings()
+{
+    createGlobals();
+    QCOMPARE(g_settings->stiffness.val, 0);
+    QStringList arguments = {"--stiffness", "75"};
+    parseSettings(arguments);
+    SettingsDialog dialog;
+    dialog.setWidgetsFromSettings();
+    auto *spin = dialog.findChild<QSpinBox *>("stiffnessSpinBox");
+    QVERIFY(spin);
+    QCOMPARE(spin->value(), 75);
+    QCOMPARE(spin->suffix(), QString("%"));
+    spin->setValue(100);
+    dialog.setSettingsFromWidgets();
+    QCOMPARE(g_settings->stiffness.val, 100);
+    QVERIFY(QMetaObject::invokeMethod(&dialog, "restoreDefaults"));
+    QCOMPARE(spin->value(), 0);
 }
 
 void BandageTests::treeLayout()
