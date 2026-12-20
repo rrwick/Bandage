@@ -52,6 +52,8 @@
 #include "../internal/energybased/NodeAttributes.h"
 #include "../internal/energybased/EdgeAttributes.h"
 #include "Rectangle.h"
+#include <algorithm>
+#include <random>
 #include <time.h>
 
 #include <QPointF>
@@ -214,6 +216,164 @@ static bool placeSimpleComponent(Graph &G, NodeArray<NodeAttributes> &A,
 }
 
 
+struct BranchInfo {
+    int degree = 0; // After peeling, only cycle vertices have nonzero degree.
+    edge incoming = nullptr;
+    int leaves = 0;
+    int nextLeaf = 0;
+};
+
+// Equal-angle placement of a whole tree or the branches at one cycle vertex.
+// Each leaf gets an equal share of the sector, regardless of branch length.
+static void placeBranches(node root, double start, double span, NodeArray<BranchInfo> &info,
+                          NodeArray<NodeAttributes> &A, const EdgeArray<EdgeAttributes> &E,
+                          std::minstd_rand &rng)
+{
+    // Visit parents before children without recursing down long chains.
+    std::vector<node> order{root};
+    for (size_t i = 0; i < order.size(); ++i) {
+        node v = order[i];
+        size_t firstChild = order.size();
+        edge e;
+        forall_adj_edges(e, v) {
+            node child = e->opposite(v);
+            if (e == info[v].incoming || info[child].degree)
+                continue;
+            info[child].incoming = e;
+            order.push_back(child);
+        }
+        std::shuffle(order.begin() + firstChild, order.end(), rng);
+    }
+    for (size_t i = order.size() - 1; i > 0; --i) {
+        node v = order[i];
+        if (v->degree() == 1)
+            info[v].leaves = 1;
+        node p = info[v].incoming->opposite(v);
+        info[p].leaves += info[v].leaves;
+    }
+
+    // Point each edge at the centre of its subtree's sector. A single
+    // child inherits the entire sector, so unbranched stretches stay straight.
+    const double step = span / info[root].leaves;
+    for (size_t i = 1; i < order.size(); ++i) {
+        node v = order[i];
+        node p = info[v].incoming->opposite(v);
+        info[v].nextLeaf = info[p].nextLeaf;
+        info[p].nextLeaf += info[v].leaves;
+        double angle = start + step * (info[v].nextLeaf + 0.5 * info[v].leaves);
+        double length = E[info[v].incoming].get_length();
+        A[v].set_position(DPoint(A[p].get_x() + length * cos(angle),
+                                 A[p].get_y() + length * sin(angle)));
+    }
+}
+
+
+// Peel branches without modifying the graph. Original degrees retain both
+// ends of a closing edge even if OGDF merged it with a one-segment node.
+static void placeBranchedCycle(Graph &G, NodeArray<NodeAttributes> &A,
+                               const EdgeArray<EdgeAttributes> &E,
+                               NodeArray<BranchInfo> &info, std::minstd_rand &rng)
+{
+    std::vector<node> leaves;
+    node v;
+    forall_nodes(v, G)
+        if (info[v].degree == 1)
+            leaves.push_back(v);
+    for (size_t i = 0; i < leaves.size(); ++i) {
+        v = leaves[i];
+        info[v].degree = 0;
+        edge e;
+        forall_adj_edges(e, v) {
+            node neighbour = e->opposite(v);
+            if (info[neighbour].degree && --info[neighbour].degree == 1)
+                leaves.push_back(neighbour);
+        }
+    }
+
+    // Walk the cycle in either direction, recording arc distances.
+    struct CyclePoint { node vertex; double distance; };
+    std::vector<CyclePoint> cycle;
+    double circumference = 0;
+    forall_nodes(v, G)
+        if (info[v].degree)
+            break;
+    edge previous = nullptr;
+    const size_t count = G.numberOfNodes() - leaves.size();
+    for (size_t i = 0; i < count; ++i) {
+        cycle.push_back({v, circumference});
+        edge e;
+        forall_adj_edges(e, v) {
+            if (e != previous && info[e->opposite(v)].degree) {
+                circumference += E[e].get_length();
+                previous = e;
+                v = e->opposite(v);
+                break;
+            }
+        }
+    }
+
+    // A self-loop occupies one point. A two-vertex cycle is one straight
+    // segment of its requested length with a return curve drawn by Bandage.
+    const double turn = 2.0 * Math::pi;
+    const double radius = count <= 2 ? circumference / 2.0 : circumference / turn;
+    const int cycleDegree = count <= 2 ? int(count) - 1 : 2;
+    struct Attachment { node root; double angle; };
+    std::vector<Attachment> attachments;
+    for (size_t i = 0; i < count; ++i) {
+        double angle = count <= 2 ? i * Math::pi : cycle[i].distance / radius;
+        v = cycle[i].vertex;
+        A[v].set_position(DPoint(radius * cos(angle), radius * sin(angle)));
+        if (v->degree() > cycleDegree)
+            attachments.push_back({v, angle});
+    }
+
+    // Split the gap to each neighbouring attachment in half. Stay within
+    // 90 degrees of the outward radius on each side to avoid the circle.
+    for (size_t i = 0; i < attachments.size(); ++i) {
+        double angle = attachments[i].angle;
+        double before = i ? attachments[i - 1].angle : attachments.back().angle - turn;
+        double after = i + 1 < attachments.size() ? attachments[i + 1].angle
+                                                  : attachments.front().angle + turn;
+        double left = std::min((angle - before) / 2, Math::pi_2);
+        double right = std::min((after - angle) / 2, Math::pi_2);
+        placeBranches(attachments[i].root, angle - left, left + right, info, A, E, rng);
+    }
+}
+
+
+static bool placeBranchedComponent(Graph &G, NodeArray<NodeAttributes> &A,
+                                   const EdgeArray<EdgeAttributes> &E,
+                                   const NodeArray<NodeAttributes> &reduced, std::minstd_rand &rng)
+{
+    // A connected component with n vertices has n-1 edges for a tree,
+    // n for a single cycle. Check the original degrees before simplification.
+    if (G.numberOfEdges() > G.numberOfNodes())
+        return false;
+    long long degreeSum = 0;
+    node root = nullptr;
+    node v;
+    forall_nodes(v, G) {
+        node original = reduced[A[v].get_original_node()].get_original_node();
+        degreeSum += original->degree();
+        if (!root && original->degree() > 2)
+            root = v;
+    }
+    if (!root || degreeSum / 2 > G.numberOfNodes())
+        return false;
+
+    NodeArray<BranchInfo> info(G, BranchInfo{});
+    if (degreeSum / 2 < G.numberOfNodes()) {
+        A[root].set_position(DPoint(0, 0));
+        placeBranches(root, 0, 2.0 * Math::pi, info, A, E, rng);
+    } else {
+        forall_nodes(v, G)
+            info[v].degree = reduced[A[v].get_original_node()].get_original_node()->degree();
+        placeBranchedCycle(G, A, E, info, rng);
+    }
+    return true;
+}
+
+
 void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 	Graph& G,
 	NodeArray<NodeAttributes>& A,
@@ -226,12 +386,21 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
 	EdgeArray<EdgeAttributes>* E_sub = new EdgeArray<EdgeAttributes>[number_of_components];
 	create_maximum_connected_subGraphs(G,A,E,G_sub,A_sub,E_sub,component);
 
-	Array<bool> placed(number_of_components);
-	for(int i = 0; i < number_of_components; i++) {
-		placed[i] = placeSimpleComponent(G_sub[i], A_sub[i], E_sub[i], A);
-		if (!placed[i])
-			call_MULTILEVEL_step_for_subGraph(G_sub[i],A_sub[i],E_sub[i],i);
-	}
+    Array<bool> placed(number_of_components);
+    std::minstd_rand rng(randSeed());
+    for (int i = 0; i < number_of_components; ++i) {
+        placed[i] = placeSimpleComponent(G_sub[i], A_sub[i], E_sub[i], A);
+        if (placed[i])
+            continue;
+
+        // Coarsening copies each representative's position. Keep those
+        // coordinates for this component and run the usual optimisation.
+        InitialPlacementForces placement = initialPlacementForces();
+        if ((placement == ipfRandomTime || placement == ipfRandomRandIterNr) &&
+            placeBranchedComponent(G_sub[i], A_sub[i], E_sub[i], A, rng))
+            placement = ipfKeepPositions;
+        call_MULTILEVEL_step_for_subGraph(G_sub[i], A_sub[i], E_sub[i], placement);
+    }
 
 	pack_subGraph_drawings(A,G_sub,A_sub,placed);
 	delete_all_subGraphs(G_sub,A_sub,E_sub);
@@ -242,7 +411,7 @@ void FMMMLayout::call_MULTILEVEL_step_for_subGraph(
 	Graph& G,
 	NodeArray<NodeAttributes>& A,
 	EdgeArray<EdgeAttributes>& E,
-    int /*comp_index*/)
+	InitialPlacementForces placement)
 {
 	Multilevel Mult;
 
@@ -261,7 +430,7 @@ void FMMMLayout::call_MULTILEVEL_step_for_subGraph(
 	for(int i = max_level;i >= 0;i--)
 	{
 		if(i == max_level)
-			create_initial_placement(*G_mult_ptr[i],*A_mult_ptr[i]);
+			create_initial_placement(*G_mult_ptr[i],*A_mult_ptr[i],placement);
 		else
 		{
 			Mult.find_initial_placement_for_level(i,initialPlacementMult(),G_mult_ptr, A_mult_ptr,E_mult_ptr);
@@ -1206,17 +1375,18 @@ void FMMMLayout::init_boxlength_and_cornercoordinate (
 }
 
 
-void FMMMLayout::create_initial_placement (Graph& G, NodeArray<NodeAttributes>& A)
+void FMMMLayout::create_initial_placement (Graph& G, NodeArray<NodeAttributes>& A,
+                                           InitialPlacementForces placement)
 {
 	const int BILLION = 1000000000;
 	int i,j,k;
 	node v;
 
-	if (initialPlacementForces() == ipfKeepPositions) // don't change anything
+	if (placement == ipfKeepPositions) // don't change anything
 	{
 		init_boxlength_and_cornercoordinate(G,A);
 	}
-	else if (initialPlacementForces() == ipfUniformGrid) //set nodes to the midpoints of a  grid
+	else if (placement == ipfUniformGrid) //set nodes to the midpoints of a  grid
 	{//(uniform on a grid)
 		init_boxlength_and_cornercoordinate(G,A);
 		int level = static_cast<int>( ceil(Math::log4(G.numberOfNodes())));
@@ -1256,9 +1426,9 @@ void FMMMLayout::create_initial_placement (Graph& G, NodeArray<NodeAttributes>& 
 	else //randomised distribution of the nodes;
 	{//(random)
 		init_boxlength_and_cornercoordinate(G,A);
-		if(initialPlacementForces() == ipfRandomTime)//(RANDOM based on actual CPU-time)
+		if(placement == ipfRandomTime)//(RANDOM based on actual CPU-time)
 			srand((unsigned int)time(0));
-		else if(initialPlacementForces() == ipfRandomRandIterNr)//(RANDOM based on seed)
+		else if(placement == ipfRandomRandIterNr)//(RANDOM based on seed)
             srand(clock());
 
 		forall_nodes(v,G)

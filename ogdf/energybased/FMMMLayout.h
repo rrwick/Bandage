@@ -1027,7 +1027,7 @@ private:
 		Graph& G,
 		NodeArray<NodeAttributes>& A,
 		EdgeArray<EdgeAttributes>& E,
-		int comp_index);
+		InitialPlacementForces placement);
 
 	//! Calls the force calculation step for \a G, \a A, \a E.
 	/**
@@ -1240,8 +1240,9 @@ private:
 	//! The length of the computational box in the first iteration is set (down left corner is at (0,0).
 	void init_boxlength_and_cornercoordinate(Graph& G,NodeArray<NodeAttributes>& A);
 
-	//! The initial placements of the nodes are created by using initialPlacementForces().
-	void create_initial_placement (Graph& G,NodeArray<NodeAttributes>& A);
+	//! Initialise the coarsest level using this component's placement.
+	void create_initial_placement (Graph& G, NodeArray<NodeAttributes>& A,
+	                               InitialPlacementForces placement);
 
 	//! Sets all entries of \a F to (0,0).
 	void  init_F (Graph& G, NodeArray<DPoint>& F);

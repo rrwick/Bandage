@@ -109,6 +109,10 @@ private slots:
     void progressDialogClose();
     void simpleComponentLayout_data();
     void simpleComponentLayout();
+    void treeLayout();
+    void treeLayoutExceptions();
+    void branchedCycleLayout();
+    void shortBranchedCycle();
     void untwistSplit_data();
     void untwistSplit();
     void layoutCancelled();
@@ -1797,6 +1801,161 @@ void BandageTests::simpleComponentLayout()
     g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
     g_assemblyGraph->layoutGraph();
     checkRing(points(positiveFirst("3") ? "3+" : "3-"), {15, 15, 12});
+}
+
+void BandageTests::treeLayout()
+{
+    // Two forks joined by a long chain, above the multilevel cutoff.
+    ogdf::Graph graph;
+    auto left = graph.newNode();
+    auto a = graph.newNode();
+    auto b = graph.newNode();
+    graph.newEdge(a, left);
+    graph.newEdge(left, b);
+    auto right = left;
+    for (int i = 0; i < 60; ++i) {
+        auto next = graph.newNode();
+        graph.newEdge(next, right);
+        right = next;
+    }
+    auto c = graph.newNode();
+    auto d = graph.newNode();
+    graph.newEdge(right, c);
+    auto last = graph.newEdge(d, right);
+    ogdf::GraphAttributes positions(graph, ogdf::GraphAttributes::nodeGraphics |
+                                          ogdf::GraphAttributes::edgeGraphics);
+    ogdf::EdgeArray<double> lengths(graph, 10);
+    lengths[last] = 20;
+    ogdf::FMMMLayout layout;
+    layout.unitEdgeLength(1);
+    layout.allowedPositions(ogdf::FMMMLayout::apAll);
+    // Check the equal-angle geometry before coarsening or force refinement.
+    const int cutoff = layout.minGraphSize();
+    layout.minGraphSize(graph.numberOfNodes());
+    layout.forceScalingFactor(1e-20);
+    auto point = [&](ogdf::node v) { return QPointF(positions.x(v), positions.y(v)); };
+    for (int seed : {1, 2, 3}) {
+        layout.randSeed(seed);
+        layout.call(positions, lengths);
+        // Four leaves give each pair of siblings a 90-degree angle.
+        QCOMPARE(QLineF(point(left), point(right)).length(), 600.0);
+        QCOMPARE(QLineF(point(a), point(b)).length(), std::sqrt(200.0));
+        QCOMPARE(QLineF(point(c), point(d)).length(), std::sqrt(500.0));
+        ogdf::edge e;
+        forall_edges(e, graph)
+            QCOMPARE(QLineF(point(e->source()), point(e->target())).length(), lengths[e]);
+    }
+
+    // Normal multilevel optimisation adjusts segments but preserves the total length.
+    layout.minGraphSize(cutoff);
+    layout.forceScalingFactor(0.05);
+    layout.call(positions, lengths);
+    double total = 0;
+    ogdf::edge e;
+    forall_edges(e, graph)
+        total += QLineF(point(e->source()), point(e->target())).length();
+    QCOMPARE(total, 650.0);
+    QVERIFY(qAbs(QLineF(point(d), point(right)).length() - lengths[last]) > 1e-6);
+}
+
+void BandageTests::treeLayoutExceptions()
+{
+    ogdf::Graph graph;
+    auto centre = graph.newNode();
+    auto tip = graph.newNode();
+    graph.newEdge(centre, tip);
+    graph.newEdge(centre, graph.newNode());
+    graph.newEdge(centre, graph.newNode());
+    ogdf::GraphAttributes positions(graph, ogdf::GraphAttributes::nodeGraphics |
+                                          ogdf::GraphAttributes::edgeGraphics);
+    ogdf::FMMMLayout layout;
+    layout.stepsForRotatingComponents(0);
+    layout.forceScalingFactor(1e-20);
+    layout.resizeDrawing(false);
+    layout.allowedPositions(ogdf::FMMMLayout::apAll);
+    layout.initialPlacementForces(ogdf::FMMMLayout::ipfKeepPositions);
+    ogdf::node v;
+    forall_nodes(v, graph)
+        positions.x(v) = 10 * v->index();
+    layout.call(positions);
+    QCOMPARE(positions.x(tip) - positions.x(centre), 10.0);
+
+    // A hidden cycle should still get the requested grid placement.
+    graph.newEdge(tip, centre);
+    layout.initialPlacementForces(ogdf::FMMMLayout::ipfUniformGrid);
+    layout.call(positions);
+    QCOMPARE(positions.x(tip), positions.x(centre));
+}
+
+void BandageTests::branchedCycleLayout()
+{
+    // Unequal arcs of 60, 60, 120 and 120 degrees. The two attachments
+    // are 60 degrees apart, so each gets 30 degrees on the near side and 90 on the far side.
+    ogdf::Graph graph;
+    auto a = graph.newNode();
+    auto b = graph.newNode();
+    auto c = graph.newNode();
+    auto d = graph.newNode();
+    graph.newEdge(b, a);
+    graph.newEdge(b, c);
+    auto cd = graph.newEdge(d, c);
+    auto da = graph.newEdge(d, a);
+    auto tip = graph.newNode();
+    graph.newEdge(tip, a);
+    auto fork = graph.newNode();
+    graph.newEdge(b, fork);
+    auto x = graph.newNode();
+    auto y = graph.newNode();
+    graph.newEdge(x, fork);
+    graph.newEdge(fork, y);
+
+    ogdf::GraphAttributes positions(graph, ogdf::GraphAttributes::nodeGraphics |
+                                          ogdf::GraphAttributes::edgeGraphics);
+    ogdf::EdgeArray<double> lengths(graph, 10);
+    lengths[cd] = lengths[da] = 20;
+    ogdf::FMMMLayout layout;
+    layout.unitEdgeLength(1);
+    layout.allowedPositions(ogdf::FMMMLayout::apAll);
+    layout.forceScalingFactor(1e-20);
+    layout.resizeDrawing(false);
+    layout.call(positions, lengths);
+    auto point = [&](ogdf::node v) { return QPointF(positions.x(v), positions.y(v)); };
+    const double radius = 60 / (2 * std::acos(-1.0));
+    QPointF centre = (point(b) + point(d)) / 2;
+    for (auto v : {a, b, c, d})
+        QCOMPARE(QLineF(centre, point(v)).length(), radius);
+    QCOMPARE(QLineF(point(a), point(b)).length(), radius);
+    // Both arms follow their sector midpoints, 30 degrees off radial.
+    QCOMPARE(QLineF(point(tip), point(fork)).length(), radius + std::sqrt(300.0));
+    // The two leaves share the fork's 120-degree sector equally.
+    QCOMPARE(QLineF(point(x), point(y)).length(), 10.0);
+}
+
+void BandageTests::shortBranchedCycle()
+{
+    // Simplification merges the two edges of a one-segment loop. Its
+    // two attached branches should share an outward semicircle.
+    ogdf::Graph graph;
+    auto a = graph.newNode();
+    auto b = graph.newNode();
+    graph.newEdge(a, b);
+    graph.newEdge(b, a);
+    auto x = graph.newNode();
+    auto y = graph.newNode();
+    graph.newEdge(x, a);
+    graph.newEdge(a, y);
+    ogdf::GraphAttributes positions(graph, ogdf::GraphAttributes::nodeGraphics |
+                                          ogdf::GraphAttributes::edgeGraphics);
+    ogdf::FMMMLayout layout;
+    layout.unitEdgeLength(10);
+    layout.allowedPositions(ogdf::FMMMLayout::apAll);
+    layout.forceScalingFactor(1e-20);
+    layout.resizeDrawing(false);
+    layout.call(positions);
+    auto point = [&](ogdf::node v) { return QPointF(positions.x(v), positions.y(v)); };
+    QCOMPARE(QLineF(point(a), point(b)).length(), 10.0);
+    QCOMPARE(QLineF(point(x), point(y)).length(), std::sqrt(200.0));
+    QVERIFY(QLineF(point(b), point(x)).length() > 15.0);
 }
 
 void BandageTests::untwistSplit_data()
