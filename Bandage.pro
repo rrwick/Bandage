@@ -271,8 +271,32 @@ RESOURCES += \
 win32:LIBS += -lpsapi
 win32:RC_FILE = images/myapp.rc
 
-macx:ICON = images/application.icns
-macx:QMAKE_MACOSX_DEPLOYMENT_TARGET = 11.0
+macx {
+    QMAKE_MACOSX_DEPLOYMENT_TARGET = 11.0
+    !versionAtLeast(QMAKE_XCODE_VERSION, 26.0) {
+        ICON = images/application.icns
+    } else:macx-xcode {
+        QMAKE_ASSET_CATALOGS = $$PWD/images/Bandage.icon
+        QMAKE_ASSET_CATALOGS_APP_ICON = Bandage
+    } else:app_bundle {
+        # qmake's Makefile generator passes unquoted icon paths to actool and
+        # doesn't merge the icon keys into Info.plist.
+        contents = $${TARGET}.app/Contents
+        !isEmpty(DESTDIR): contents = $$clean_path($$DESTDIR/$$contents)
+        icon.target = $$contents/Resources/Assets.car
+        icon.depends = $$contents/Info.plist $$files($$PWD/images/Bandage.icon/*, true)
+        icon.commands = $(MKDIR) $$shell_quote($$contents/Resources) && \
+            plutil -replace CFBundleIconFile -string Bandage $$shell_quote($$contents/Info.plist) && \
+            plutil -replace CFBundleIconName -string Bandage $$shell_quote($$contents/Info.plist) && \
+            xcrun actool --platform macosx --minimum-deployment-target $$QMAKE_MACOSX_DEPLOYMENT_TARGET \
+            --app-icon Bandage --output-partial-info-plist $$shell_quote($$OUT_PWD/Bandage-icon.plist) \
+            --compile $$shell_quote($$absolute_path($$contents/Resources, $$OUT_PWD)) \
+            $$shell_quote($$PWD/images/Bandage.icon)
+        QMAKE_EXTRA_TARGETS += icon
+        PRE_TARGETDEPS += $$icon.target
+        QMAKE_CLEAN += $$icon.target $$contents/Resources/Bandage.icns Bandage-icon.plist
+    }
+}
 
 # Include the native and command-line platforms in static builds.
 win32: QTPLUGIN.platforms += qwindows qminimal

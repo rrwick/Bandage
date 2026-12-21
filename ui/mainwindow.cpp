@@ -76,7 +76,10 @@ MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
 {
     ui->setupUi(this);
 
+#ifndef Q_OS_MACOS
+    // On macOS, let the Dock use the bundle icon and its system-selected appearance.
     QApplication::setWindowIcon(QIcon(QPixmap(":/icons/icon.png")));
+#endif
     ui->graphicsViewWidget->layout()->addWidget(g_graphicsView);
 
     srand(time(NULL));

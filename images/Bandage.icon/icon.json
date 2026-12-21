@@ -1,0 +1,22 @@
+{
+  "fill" : { "solid" : "srgb:1.00000,1.00000,1.00000,1.00000" },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "name" : "Bandage",
+          "image-name-specializations" : [
+            { "value" : "light_mode_transparent.png" },
+            { "appearance" : "dark", "value" : "dark_mode_transparent.png" }
+          ],
+          "position" : { "scale" : 0.898, "translation-in-points" : [1,4] },
+          "glass" : false
+        }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0 },
+      "specular" : false,
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : { "squares" : ["macOS"] }
+}
