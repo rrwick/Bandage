@@ -44,20 +44,17 @@
          <property name="minimumSize">
           <size>
            <width>185</width>
-           <height>173</height>
+           <height>185</height>
           </size>
          </property>
          <property name="maximumSize">
           <size>
-           <width>128</width>
-           <height>128</height>
+           <width>185</width>
+           <height>185</height>
           </size>
          </property>
          <property name="text">
           <string/>
-         </property>
-         <property name="pixmap">
-          <pixmap resource="../images/images.qrc">:/icons/icon.png</pixmap>
          </property>
          <property name="scaledContents">
           <bool>true</bool>
@@ -110,7 +107,7 @@
           </size>
          </property>
          <property name="text">
-          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Version: xxx&lt;/p&gt;&lt;p&gt;Copyright 2017 Ryan Wick&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;http://rrwick.github.io/Bandage/&quot;&gt;&lt;span style=&quot; text-decoration: underline;&quot;&gt;http://rrwick.github.io/Bandage/&lt;/span&gt;&lt;/a&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
+          <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Version: xxx&lt;/p&gt;&lt;p&gt;Copyright © 2026 Ryan Wick&lt;/p&gt;&lt;p&gt;&lt;a href=&quot;http://rrwick.github.io/Bandage/&quot;&gt;&lt;span style=&quot; text-decoration: underline;&quot;&gt;http://rrwick.github.io/Bandage/&lt;/span&gt;&lt;/a&gt;&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>
