@@ -122,6 +122,9 @@ private slots:
     void untwistSplit();
     void nodeShapeAfterEdits_data();
     void nodeShapeAfterEdits();
+    void nodeNameLabels_data();
+    void nodeNameLabels();
+    void nodeNameRendering();
     void layoutCancelled();
     void quitDuringLayout();
     void tabOrder();
@@ -2214,6 +2217,91 @@ void BandageTests::nodeShapeAfterEdits()
     QCOMPARE(item->boundingRect(), expected.boundingRect());
     QCOMPARE(scene.items(QPointF(3, 34)).contains(item), !doubleMode);
     QVERIFY(!scene.items(QPointF(10, 30)).contains(item));
+}
+
+void BandageTests::nodeNameLabels_data()
+{
+    QTest::addColumn<QString>("name");
+    QTest::addColumn<QString>("displayed");
+    const QString prefix(100, 'a');
+    QTest::newRow("short") << QString("node") << QString("node");
+    QTest::newRow("100") << prefix << prefix;
+    QTest::newRow("101") << prefix + "b" << prefix + "...";
+    QTest::newRow("very long") << prefix + QString(6927, 'b') << prefix + "...";
+
+    // The 100th character occupies two UTF-16 code units.
+    const QString unicode = QString(99, 'a') + QStringLiteral("\U0001D465");
+    QTest::newRow("unicode 100") << unicode << unicode;
+    QTest::newRow("unicode 101") << unicode + "b" << unicode + "...";
+}
+
+void BandageTests::nodeNameLabels()
+{
+    QFETCH(QString, name);
+    QFETCH(QString, displayed);
+    createGlobals();
+    g_settings->displayNodeNames = true;
+    g_settings->displayNodeCustomLabels = true;
+    g_settings->displayNodeCsvData = true;
+    const QString custom(120, 'c'), csv(120, 'd');
+    DeBruijnNode node(name + "+", 1.0, "ACGT");
+    DeBruijnNode reverse(name + "-", 1.0, "ACGT");
+    node.setReverseComplement(&reverse);
+    node.setCustomLabel(custom);
+    node.setCsvData({csv});
+    GraphicsItemNode item(&node, std::vector<QPointF>{{0, 0}, {20, 0}});
+    QCOMPARE(item.getNodeText(true), QStringList({custom, displayed, csv}));
+    QCOMPARE(item.getNodeText(false), QStringList({custom, name, csv}));
+    QCOMPARE(node.getName(), name + "+");
+
+    g_settings->doubleMode = true;
+    QCOMPARE(item.getNodeText(true), QStringList({custom, displayed + "+", csv}));
+    GraphicsItemNode reverseItem(&reverse, std::vector<QPointF>{{20, 0}, {0, 0}});
+    QCOMPARE(reverseItem.getNodeText(true), QStringList{displayed + "-"});
+    QCOMPARE(reverseItem.getNodeText(false), QStringList{name + "-"});
+}
+
+void BandageTests::nodeNameRendering()
+{
+    createGlobals();
+    QScopedValueRollback<double> zoom(g_absoluteZoom, 1.0);
+    g_settings->displayNodeNames = true;
+    g_settings->positionTextNodeCentre = true;
+    const QString prefix(100, 'i');
+    DeBruijnNode node(prefix + QString(100, 'W') + "+", 1.0, "ACGT");
+    DeBruijnNode reverse("reverse-", 1.0, "ACGT");
+    node.setReverseComplement(&reverse);
+    MyGraphicsScene scene;
+    scene.setSceneRect(0, 0, 600, 100);
+    scene.addItem(new GraphicsItemNode(&node, std::vector<QPointF>{{100, 50}, {500, 50}}));
+    g_graphicsView->setScene(&scene);
+    g_graphicsView->resize(640, 140);
+    g_graphicsView->setAttribute(Qt::WA_DontShowOnScreen);
+    g_graphicsView->show();
+    auto render = [&](bool wholeScene) {
+        QImage image(g_graphicsView->viewport()->size(), QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        if (wholeScene)
+            scene.render(&painter);
+        else
+            g_graphicsView->render(&painter);
+        painter.end();
+        return image;
+    };
+
+    // Only the exported images should distinguish names with the same prefix.
+    auto * viewport = g_graphicsView->viewport();
+    const QImage screen = viewport->grab().toImage();
+    const QImage viewExport = render(false);
+    const QImage sceneExport = render(true);
+    node.setName(prefix + QString(100, 'i') + "+");
+    QCOMPARE(viewport->grab().toImage(), screen);
+    QVERIFY(render(false) != viewExport);
+    QVERIFY(render(true) != sceneExport);
+    g_settings->displayNodeNames = false;
+    QVERIFY(viewport->grab().toImage() != screen);
+    g_graphicsView->hide();
 }
 
 //A cancelled layout should still give a usable drawing, and the graph can then

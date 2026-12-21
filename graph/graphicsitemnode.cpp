@@ -205,7 +205,9 @@ void GraphicsItemNode::paint(QPainter * painter, const QStyleOptionGraphicsItem 
     //Draw node labels if there are any to display.
     if (anyNodeDisplayText())
     {
-        QStringList nodeText = getNodeText();
+        // Keep full names when the scene or view is rendered to an image.
+        const bool inViewport = g_graphicsView && painter->device() == g_graphicsView->viewport();
+        QStringList nodeText = getNodeText(inViewport);
         QPainterPath textPath;
 
         QFontMetrics metrics(g_settings->labelFont);
@@ -806,7 +808,7 @@ QPointF GraphicsItemNode::getCentre(std::vector<QPointF> linePoints) const
     return QPointF();
 }
 
-QStringList GraphicsItemNode::getNodeText()
+QStringList GraphicsItemNode::getNodeText(bool inViewport) const
 {
     QStringList nodeText;
 
@@ -815,6 +817,17 @@ QStringList GraphicsItemNode::getNodeText()
     if (g_settings->displayNodeNames)
     {
         QString nodeName = m_deBruijnNode->getName();
+        constexpr int maxNameLength = 100;
+        const auto signIndex = nodeName.size() - 1;
+        if (inViewport && signIndex > maxNameLength)
+        {
+            // Count Unicode code points, excluding the final orientation sign.
+            int end = 0;
+            for (int i = 0; i < maxNameLength && end < signIndex; ++i)
+                end += nodeName.at(end).isHighSurrogate() ? 2 : 1;
+            if (end < signIndex)
+                nodeName = nodeName.left(end) + "..." + nodeName.at(signIndex);
+        }
         if (!g_settings->doubleMode)
             nodeName.chop(1);
         nodeText << nodeName;

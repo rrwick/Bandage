@@ -65,7 +65,7 @@ public:
     std::vector<QPointF> getCentres() const;
     QPointF getCentre(std::vector<QPointF> linePoints) const;
     void setNodeColour();
-    QStringList getNodeText();
+    QStringList getNodeText(bool inViewport) const;
     QSize getNodeTextSize(QString text);
     QColor getDepthColour();
     void setWidth();
