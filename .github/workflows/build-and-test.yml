@@ -107,13 +107,19 @@ jobs:
             macOS)   app=build/Bandage/Bandage.app/Contents/MacOS/Bandage
                      suite=build/BandageTests/BandageTests.app/Contents/MacOS/BandageTests ;;
             Windows) app=build/Bandage/release/Bandage.exe
-                     suite=build/BandageTests/release/BandageTests.exe ;;
+                     suite=build/BandageTests/release/BandageTests.exe
+                     # Qt's offscreen plugin looks in Qt's lib/fonts by default.
+                     export QT_QPA_FONTDIR="$WINDIR/Fonts" ;;
             Linux)   app=build/Bandage/Bandage
                      suite=build/BandageTests/BandageTests ;;
           esac
           # Run both suites even when one fails.
           failed=0
-          "$suite" || failed=1
+          # Without a console on Windows, Qt Test can send results to the debugger.
+          QT_FORCE_STDERR_LOGGING=1 "$suite" || {
+            echo "BandageTests exited with status $?" >&2
+            failed=1
+          }
           bash tests/bandage_command_line_tests.sh "$app" || failed=1
           exit "$failed"
 
