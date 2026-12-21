@@ -80,7 +80,6 @@ public:
     double meanNodeLength;
     double minTotalGraphLength;
     IntSetting graphLayoutQuality;
-    IntSetting stiffness;
     bool linearLayout;
     FloatSetting minimumNodeLength;
     FloatSetting edgeLength;

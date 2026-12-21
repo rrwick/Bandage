@@ -819,7 +819,6 @@ void MainWindow::layoutGraph()
     progress->show();
 
     m_fmmm = new ogdf::FMMMLayout();
-    m_fmmm->stiffness(g_settings->stiffness / 100.0);
 
     m_layoutThread = new QThread;
     double aspectRatio = double(g_graphicsView->width()) / g_graphicsView->height();

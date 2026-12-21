@@ -761,9 +761,6 @@ public:
 	//Added for Bandage: finish the layout early. Safe to call from another thread.
 	void cancel() { m_cancelled = true; }
 
-    // Bandage joint stiffness, from 0 (off) to 1.
-    void stiffness(double value) { m_stiffness = value; }
-
 	//! Returns the scaling factor for the forces.
 	double forceScalingFactor() const { return m_forceScalingFactor; }
 
@@ -1024,7 +1021,6 @@ private:
         bool linear;
     };
     using Joints = std::vector<Joint>;
-    double m_stiffness = 0;
 
     void collectJoints(const Graph &component, const NodeArray<NodeAttributes> &local,
                        const NodeArray<NodeAttributes> &reduced, const GraphAttributes &original,

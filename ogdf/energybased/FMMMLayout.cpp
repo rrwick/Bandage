@@ -586,8 +586,7 @@ void FMMMLayout::call_DIVIDE_ET_IMPERA_step(
         if ((placement == ipfRandomTime || placement == ipfRandomRandIterNr) &&
             placeBranchedComponent(G_sub[i], A_sub[i], E_sub[i], A, rng, bubbleRng))
             placement = ipfKeepPositions;
-        if (m_stiffness > 0)
-            collectJoints(G_sub[i], A_sub[i], A, original, joints);
+        collectJoints(G_sub[i], A_sub[i], A, original, joints);
         call_MULTILEVEL_step_for_subGraph(G_sub[i], A_sub[i], E_sub[i], placement, joints);
     }
 
@@ -1518,10 +1517,13 @@ inline int FMMMLayout::get_max_mult_iter(int act_level, int max_level, int node_
 
 //-------------------------- functions for force calculation ---------------------------
 
+// Use the same stiffness for joint bending and compression resistance.
+static constexpr double jointStiffness = 0.75;
+
 void FMMMLayout::addBendingForces(const Joints &joints, const NodeArray<NodeAttributes> &A,
                                    NodeArray<DPoint> &forces)
 {
-    const double strength = 2.0 * m_stiffness * m_stiffness;
+    constexpr double strength = 2.0 * jointStiffness * jointStiffness;
     const double minSquared = 0.25 * average_ideal_edgelength * average_ideal_edgelength;
     for (const Joint &j : joints) {
         const DPoint centre = A[j.centre].get_position();
@@ -1575,7 +1577,7 @@ inline void FMMMLayout::calculate_forces(
     // Fine tuning reduces repulsion just when competing angular forces
     // can squeeze a short segment almost flat.
     const double compressionStrength = fine_tuning_step == 2 && !joints.empty()
-            ? 12.0 * m_stiffness * m_stiffness : 0.0;
+            ? 12.0 * jointStiffness * jointStiffness : 0.0;
 	calculate_attractive_forces(G,A,E,F_attr,compressionStrength);
     if (!joints.empty())
         addBendingForces(joints, A, F_attr);

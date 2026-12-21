@@ -2352,7 +2352,6 @@ QStringList AssemblyGraph::removeNullStringsFromList(QStringList in)
 void AssemblyGraph::layoutGraph()
 {
     ogdf::FMMMLayout fmmm;
-    fmmm.stiffness(g_settings->stiffness / 100.0);
     GraphLayoutWorker * graphLayoutWorker = new GraphLayoutWorker(&fmmm, m_graphAttributes, m_edgeArray,
                                                                   g_settings->graphLayoutQuality,
                                                                   useLinearLayout(),

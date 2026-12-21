@@ -30,7 +30,6 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScopedValueRollback>
-#include <QSpinBox>
 #include <QSvgGenerator>
 #include <QTableWidget>
 #include <QWindow>
@@ -52,7 +51,6 @@
 #include "../ui/mygraphicsview.h"
 #include "../ui/myprogressdialog.h"
 #include "../ui/querypathsdialog.h"
-#include "../ui/settingsdialog.h"
 #include "../ui/tablewidgetitemname.h"
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
@@ -113,7 +111,6 @@ private slots:
     void simpleComponentLayout();
     void layoutStiffness();
     void stiffLayoutFreeTipAndShortSegment();
-    void stiffnessSettings();
     void treeLayout();
     void treeLayoutExceptions();
     void branchedCycleLayout();
@@ -1843,19 +1840,11 @@ void BandageTests::layoutStiffness()
         return qMin(angle, 360.0 - angle);
     };
 
-    for (int stiffness : {0, 100, 0}) {
-        g_settings->stiffness = stiffness;
-        g_assemblyGraph->layoutGraph();
-        for (auto end : {left, right}) {
-            if (stiffness == 0)
-                QVERIFY(turn(end) > 60 && turn(end) < 80);
-            else
-                QVERIFY(turn(end) > 20 && turn(end) < 50);
-        }
-        // Sibling arms can form an acute angle without collapsing together.
-        if (stiffness)
-            QVERIFY(QLineF(point(left), point(right)).length() > 5);
-    }
+    g_assemblyGraph->layoutGraph();
+    for (auto end : {left, right})
+        QVERIFY(turn(end) > 20 && turn(end) < 50);
+    // Sibling arms can form an acute angle without collapsing together.
+    QVERIFY(QLineF(point(left), point(right)).length() > 5);
 }
 
 void BandageTests::stiffLayoutFreeTipAndShortSegment()
@@ -1872,7 +1861,6 @@ void BandageTests::stiffLayoutFreeTipAndShortSegment()
     QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
     g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
     g_settings->manualNodeLengthPerMegabase = 1000000;
-    g_settings->stiffness = 100;
     g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
     g_assemblyGraph->layoutGraph();
 
@@ -1886,25 +1874,6 @@ void BandageTests::stiffLayoutFreeTipAndShortSegment()
     const double turn = first.angleTo(second);
     QVERIFY(qMin(turn, 360.0 - turn) < 5);
     QVERIFY(QLineF(point(shortNode->getFirst()), point(shortNode->getLast())).length() > 3);
-}
-
-void BandageTests::stiffnessSettings()
-{
-    createGlobals();
-    QCOMPARE(g_settings->stiffness.val, 0);
-    QStringList arguments = {"--stiffness", "75"};
-    parseSettings(arguments);
-    SettingsDialog dialog;
-    dialog.setWidgetsFromSettings();
-    auto *spin = dialog.findChild<QSpinBox *>("stiffnessSpinBox");
-    QVERIFY(spin);
-    QCOMPARE(spin->value(), 75);
-    QCOMPARE(spin->suffix(), QString("%"));
-    spin->setValue(100);
-    dialog.setSettingsFromWidgets();
-    QCOMPARE(g_settings->stiffness.val, 100);
-    QVERIFY(QMetaObject::invokeMethod(&dialog, "restoreDefaults"));
-    QCOMPARE(spin->value(), 0);
 }
 
 void BandageTests::treeLayout()

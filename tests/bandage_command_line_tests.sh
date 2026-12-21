@@ -272,8 +272,6 @@ expect_error "--edgewidth must be followed by a number" --edgewidth
 expect_error "--doubsep must be followed by a number" --doubsep
 expect_error "--nodseglen must be followed by a number" --nodseglen
 expect_error "--iter must be followed by an integer" --iter
-expect_error "--stiffness must be followed by an integer" --stiffness 2.5
-expect_error "Value of --stiffness must be between 0 and 100 (inclusive)" --stiffness 101
 expect_error "--nodewidth must be followed by a number" --nodewidth
 expect_error "--depwidth must be followed by a number" --depwidth
 expect_error "--deppower must be followed by a number" --deppower
