@@ -34,6 +34,7 @@
 #include <stdlib.h>
 #include <QGraphicsScene>
 #include "../ui/mygraphicsscene.h"
+#include <algorithm>
 #include <set>
 #include "../ui/mygraphicsview.h"
 #include <QTransform>
@@ -49,10 +50,7 @@ GraphicsItemNode::GraphicsItemNode(DeBruijnNode * deBruijnNode,
                                    ogdf::GraphAttributes * graphAttributes, QGraphicsItem * parent) :
     QGraphicsItem(parent), m_deBruijnNode(deBruijnNode),
     m_hasArrow(g_settings->doubleMode || g_settings->arrowheadsInSingleMode)
-
 {
-    setWidth();
-
     OgdfNode * pathOgdfNode = deBruijnNode->getOgdfNode();
     if (pathOgdfNode != 0)
     {
@@ -79,8 +77,8 @@ GraphicsItemNode::GraphicsItemNode(DeBruijnNode * deBruijnNode,
     //on top of each other.
     if (g_settings->doubleMode && deBruijnNode->getReverseComplement()->isDrawn())
         shiftPointsLeft();
-
-    remakePath();
+    else
+        m_shape = buildShape();
 }
 
 
@@ -93,8 +91,7 @@ GraphicsItemNode::GraphicsItemNode(DeBruijnNode * deBruijnNode,
     m_hasArrow(toCopy->m_hasArrow),
     m_linePoints(toCopy->m_linePoints)
 {
-    setWidth();
-    remakePath();
+    m_shape = buildShape();
 }
 
 //This constructor makes a new GraphicsItemNode with a specific collection of
@@ -106,8 +103,7 @@ GraphicsItemNode::GraphicsItemNode(DeBruijnNode * deBruijnNode,
     m_hasArrow(g_settings->doubleMode),
     m_linePoints(linePoints)
 {
-    setWidth();
-    remakePath();
+    m_shape = buildShape();
 }
 
 
@@ -409,7 +405,9 @@ void GraphicsItemNode::setNodeColour()
 }
 
 
-QPainterPath GraphicsItemNode::shape() const
+//Painting, hit testing and boundingRect() share this exact outline. Only
+//changes to the line points or width require rebuilding it.
+QPainterPath GraphicsItemNode::buildShape() const
 {
     //If there is only one segment and it is shorter than half its
     //width, then the arrow head will not be made with 45 degree
@@ -430,12 +428,17 @@ QPainterPath GraphicsItemNode::shape() const
         return trianglePath;
     }
 
+    QPainterPath path;
+    path.moveTo(m_linePoints[0]);
+    for (size_t i = 1; i < m_linePoints.size(); ++i)
+        path.lineTo(m_linePoints[i]);
+
     //Create a path that outlines the main node shape.
     QPainterPathStroker stroker;
     stroker.setWidth(m_width);
     stroker.setCapStyle(Qt::FlatCap);
     stroker.setJoinStyle(Qt::RoundJoin);
-    QPainterPath mainNodePath = stroker.createStroke(m_path);
+    QPainterPath mainNodePath = stroker.createStroke(path);
 
     if (!m_hasArrow)
         return mainNodePath;
@@ -502,10 +505,7 @@ void GraphicsItemNode::mouseMoveEvent(QGraphicsSceneMouseEvent * event)
         nodesToMove.push_back(this);
 
     for (size_t i = 0; i < nodesToMove.size(); ++i)
-    {
         nodesToMove[i]->shiftPoints(difference);
-        nodesToMove[i]->remakePath();
-    }
     graphicsScene->possiblyExpandSceneRectangle(&nodesToMove);
 
     fixEdgePaths(&nodesToMove);
@@ -560,12 +560,11 @@ void GraphicsItemNode::fixEdgePaths(std::vector<GraphicsItemNode *> * nodes)
 
 void GraphicsItemNode::shiftPoints(QPointF difference)
 {
-    prepareGeometryChange();
-
     if (g_settings->nodeDragging == NO_DRAGGING)
         return;
 
-    else if (isSelected()) //Move all pieces for selected nodes
+    prepareGeometryChange();
+    if (isSelected()) //Move all pieces for selected nodes
     {
         for (size_t i = 0; i < m_linePoints.size(); ++i)
             m_linePoints[i] += difference;
@@ -583,17 +582,7 @@ void GraphicsItemNode::shiftPoints(QPointF difference)
             m_linePoints[i] += difference * dragStrength;
         }
     }
-}
-
-void GraphicsItemNode::remakePath()
-{
-    QPainterPath path;
-
-    path.moveTo(m_linePoints[0]);
-    for (size_t i = 1; i < m_linePoints.size(); ++i)
-        path.lineTo(m_linePoints[i]);
-
-    m_path = path;
+    m_shape = buildShape();
 }
 
 
@@ -886,12 +875,22 @@ QColor GraphicsItemNode::getDepthColour()
 
 
 
+double GraphicsItemNode::calculateWidth() const
+{
+    const double width = getNodeWidth(m_deBruijnNode->getDepthRelativeToMeanDrawnDepth(), g_settings->depthPower,
+                                      g_settings->depthEffectOnWidth, g_settings->averageNodeWidth);
+    return std::max(width, 0.0);
+}
+
 void GraphicsItemNode::setWidth()
 {
-    m_width = getNodeWidth(m_deBruijnNode->getDepthRelativeToMeanDrawnDepth(), g_settings->depthPower,
-                           g_settings->depthEffectOnWidth, g_settings->averageNodeWidth);
-    if (m_width < 0.0)
-        m_width = 0.0;
+    const double width = calculateWidth();
+    if (width == m_width)
+        return;
+
+    prepareGeometryChange();
+    m_width = width;
+    m_shape = buildShape();
 }
 
 
@@ -903,7 +902,7 @@ void GraphicsItemNode::setWidth()
 QRectF GraphicsItemNode::boundingRect() const
 {
     double extraSize = g_settings->selectionThickness / 2.0;
-    QRectF bound = shape().boundingRect();
+    QRectF bound = m_shape.boundingRect();
 
     bound.setTop(bound.top() - extraSize);
     bound.setBottom(bound.bottom() + extraSize);
@@ -992,7 +991,7 @@ void GraphicsItemNode::shiftPointSideways(bool left)
         m_linePoints[i] = newPoint;
     }
 
-    remakePath();
+    m_shape = buildShape();
 }
 
 

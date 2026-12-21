@@ -55,6 +55,7 @@
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
 #include "../graph/debruijnedge.h"
+#include "../graph/graphicsitemnode.h"
 #include "../graph/ogdfnode.h"
 #include "../program/globals.h"
 #include "../command_line/commoncommandlinefunctions.h"
@@ -119,6 +120,8 @@ private slots:
     void bubbleTreeLayout();
     void untwistSplit_data();
     void untwistSplit();
+    void nodeShapeAfterEdits_data();
+    void nodeShapeAfterEdits();
     void layoutCancelled();
     void quitDuringLayout();
     void tabOrder();
@@ -2160,6 +2163,57 @@ void BandageTests::untwistSplit()
     QCOMPARE(positions.y(d), positions.y(b));
     QCOMPARE(positions.y(top), positions.y(a));
     QCOMPARE(positions.y(bottom), positions.y(b));
+}
+
+void BandageTests::nodeShapeAfterEdits_data()
+{
+    QTest::addColumn<bool>("doubleMode");
+    QTest::newRow("plain") << false;
+    QTest::newRow("arrow") << true;
+}
+
+void BandageTests::nodeShapeAfterEdits()
+{
+    QFETCH(bool, doubleMode);
+    createGlobals();
+    g_settings->doubleMode = doubleMode;
+    g_settings->averageNodeWidth = 4.0;
+    DeBruijnNode node("1+", 1.0, "ACGT");
+    MyGraphicsScene scene;
+    auto * item = new GraphicsItemNode(&node, std::vector<QPointF>{{0, 0}, {20, 0}});
+    item->setFlag(QGraphicsItem::ItemIsSelectable);
+    scene.addItem(item);
+
+    //Check both the outline and the scene's hit testing after a width change.
+    QVERIFY(!scene.items(QPointF(4, 5)).contains(item));
+    QCOMPARE(item->shape().boundingRect().height(), 4.0);
+    g_settings->averageNodeWidth = 12.0;
+    item->setWidth();
+    QCOMPARE(item->shape().boundingRect().height(), 12.0);
+    QVERIFY(scene.items(QPointF(4, 5)).contains(item));
+
+    //Drag the entire node, then just its tip. The short arrow becomes a triangle.
+    item->setSelected(true);
+    QGraphicsSceneMouseEvent move(QEvent::GraphicsSceneMouseMove);
+    move.setLastPos(QPointF(0, 0));
+    move.setPos(QPointF(0, 30));
+    item->mouseMoveEvent(&move);
+    QVERIFY(!scene.items(QPointF(4, 5)).contains(item));
+    QVERIFY(scene.items(QPointF(4, 35)).contains(item));
+
+    item->setSelected(false);
+    g_settings->nodeDragging = ONE_PIECE;
+    QGraphicsSceneMouseEvent press(QEvent::GraphicsSceneMousePress);
+    press.setPos(QPointF(20, 30));
+    item->mousePressEvent(&press);
+    move.setLastPos(press.pos());
+    move.setPos(QPointF(4, 30));
+    item->mouseMoveEvent(&move);
+    GraphicsItemNode expected(&node, std::vector<QPointF>{{0, 30}, {4, 30}});
+    QCOMPARE(item->shape(), expected.shape());
+    QCOMPARE(item->boundingRect(), expected.boundingRect());
+    QCOMPARE(scene.items(QPointF(3, 34)).contains(item), !doubleMode);
+    QVERIFY(!scene.items(QPointF(10, 30)).contains(item));
 }
 
 //A cancelled layout should still give a usable drawing, and the graph can then

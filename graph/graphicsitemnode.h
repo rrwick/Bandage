@@ -47,19 +47,15 @@ public:
                      QGraphicsItem * parent = 0);
 
     DeBruijnNode * m_deBruijnNode;
-    double m_width;
-    bool m_hasArrow;
+    const bool m_hasArrow;
     std::vector<QPointF> m_linePoints;
     size_t m_grabIndex;
     QColor m_colour;
-    QPainterPath m_path;
 
     void mousePressEvent(QGraphicsSceneMouseEvent * event);
     void mouseMoveEvent(QGraphicsSceneMouseEvent * event);
     void paint(QPainter * painter, const QStyleOptionGraphicsItem *, QWidget *);
-    QPainterPath shape() const;
-    void shiftPoints(QPointF difference);
-    void remakePath();
+    QPainterPath shape() const override {return m_shape;}
     double distance(QPointF p1, QPointF p2) const;
     bool usePositiveNodeColour();
     QPointF getFirst() const {return m_linePoints[0];}
@@ -93,6 +89,12 @@ public:
     void fixEdgePaths(std::vector<GraphicsItemNode *> * nodes = 0);
 
 private:
+    double m_width = calculateWidth();
+    QPainterPath m_shape;
+
+    double calculateWidth() const;
+    QPainterPath buildShape() const;
+    void shiftPoints(QPointF difference);
     void exactPathHighlightNode(QPainter * painter);
     void queryPathHighlightNode(QPainter * painter);
     void pathHighlightNode2(QPainter * painter, DeBruijnNode * node, bool reverse, Path * path);
