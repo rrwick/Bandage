@@ -2352,11 +2352,9 @@ QStringList AssemblyGraph::removeNullStringsFromList(QStringList in)
 void AssemblyGraph::layoutGraph()
 {
     ogdf::FMMMLayout fmmm;
-    GraphLayoutWorker * graphLayoutWorker = new GraphLayoutWorker(&fmmm, m_graphAttributes, m_edgeArray,
-                                                                  g_settings->graphLayoutQuality,
-                                                                  useLinearLayout(),
-                                                                  g_settings->componentSeparation);
-    graphLayoutWorker->layoutGraph();
+    GraphLayoutWorker worker(&fmmm, m_graphAttributes, m_edgeArray, g_settings->graphLayoutQuality,
+                             useLinearLayout(), g_settings->componentSeparation);
+    worker.layoutGraph();
 }
 
 
