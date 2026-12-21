@@ -34,6 +34,9 @@ public:
     explicit AboutDialog(QWidget *parent = 0);
     ~AboutDialog();
     
+protected:
+    void changeEvent(QEvent * event) override;
+
 private:
     Ui::AboutDialog *ui;
 };

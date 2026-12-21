@@ -19,6 +19,7 @@
 #include "aboutdialog.h"
 #include "ui_aboutdialog.h"
 #include <QApplication>
+#include <QEvent>
 
 AboutDialog::AboutDialog(QWidget *parent) :
     QDialog(parent, Qt::WindowTitleHint | Qt::WindowCloseButtonHint),
@@ -35,10 +36,26 @@ AboutDialog::AboutDialog(QWidget *parent) :
     font.setPointSize(font.pointSize() * 2);
     ui->titleLabel->setFont(font);
 
-    QString versionCopyrightText = "<html><head/><body><p>Version: " + QApplication::applicationVersion() + "</p><p>Copyright 2017 Ryan Wick</p><p><a href=\"http://rrwick.github.io/Bandage/\"><span style=\" text-decoration: underline; color:#0000ff;\">http://rrwick.github.io/Bandage/</span></a></p></body></html>";
+    QString versionCopyrightText = "<html><head/><body><p>Version: " + QApplication::applicationVersion() + "</p><p>Copyright 2017 Ryan Wick</p><p><a href=\"http://rrwick.github.io/Bandage/\"><span style=\" text-decoration: underline;\">http://rrwick.github.io/Bandage/</span></a></p></body></html>";
     ui->versionCopyrightLabel->setText(versionCopyrightText);
 
     layout()->setSizeConstraint(QLayout::SetFixedSize);
+}
+
+
+void AboutDialog::changeEvent(QEvent * event)
+{
+    QDialog::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange)
+    {
+        // Qt resolves link colours when it parses the rich text.
+        for (QLabel * label : {ui->versionCopyrightLabel, ui->aboutLabel})
+        {
+            const QString text = label->text();
+            label->clear();
+            label->setText(text);
+        }
+    }
 }
 
 

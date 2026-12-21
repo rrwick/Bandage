@@ -2005,7 +2005,7 @@ single node style:</string>
                 <item row="1" column="3">
                  <widget class="QLabel" name="label_39">
                   <property name="styleSheet">
-                   <string notr="true">background-color: rgb(255, 255, 255)</string>
+                   <string notr="true">background-color: white; color: black;</string>
                   </property>
                   <property name="text">
                    <string>Depth</string>
