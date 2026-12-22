@@ -1,36 +1,68 @@
 #!/bin/bash
+# Build an ad hoc signed universal app and ZIP from this checkout.
+# Requires Xcode and a universal Qt kit. Each run keeps its own shadow build.
+set -euo pipefail
 
-# This is the script I use on my OS X 10.8 virtual machine to build the public release of Bandage.
-# It produces an app bundle ready for deployment. It requires that sample_LastGraph is in the
-# current directory.
+repo=$(cd "$(dirname "$0")/.." && pwd)
+qt=${QT_ROOT:-"$HOME/Qt/6.12.1/macos"}
+qmake="$qt/bin/qmake"
+plugins=$("$qmake" -query QT_INSTALL_PLUGINS)
+mkdir -p "$repo/build"
+work=$(mktemp -d "$repo/build/mac-XXXXXXXX")
+echo "Building in $work"
+cd "$work"
+"$qmake" "$repo/Bandage.pro" CONFIG+=release "QMAKE_APPLE_DEVICE_ARCHS=arm64 x86_64"
+make -s -j"${JOBS:-8}" >build.log 2>&1 || { tail -40 build.log >&2; exit 1; }
 
-# Find the Qt path automatically. This assumes it is installed in ~/Qt/ and is a 5.* version.
-QT_PATH=$(find $HOME/Qt -maxdepth 1 -name "5*" | sort | tail -n 1)
+app=Bandage.app
+contents=$app/Contents
+exe=$contents/MacOS/Bandage
+plist=$contents/Info.plist
+version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+minimum=$(plutil -extract LSMinimumSystemVersion raw "$plist")
+echo "Bandage $version, Qt $("$qmake" -query QT_VERSION), macOS $minimum or later"
 
-# If a 'Bandage' directory already exists, then this script will use assume it is the Bandage
-# source code and use it. If not, it will clone the master branch from GitHub.
-if [ ! -d "Bandage" ]; then
-  git clone https://github.com/rrwick/Bandage
+# Stage plugins before deployment so macdeployqt fixes their dependencies and
+# signs them too. Automatic selection misses minimal and pulls in the virtual
+# keyboard (Qt Quick and QML). See program/main.cpp for platform selection.
+for plugin in platforms/libq{cocoa,minimal,offscreen}.dylib \
+              styles/libqmacstyle.dylib imageformats/libq{jpeg,svg}.dylib \
+              iconengines/libqsvgicon.dylib; do
+    mkdir -p "$contents/PlugIns/${plugin%/*}"
+    cp "$plugins/$plugin" "$contents/PlugIns/$plugin"
+done
+"$qt/bin/macdeployqt" "$app" -no-plugins -codesign=-
+codesign --verify --deep --strict "$app"
+
+# Check both slices, including the run paths that can point back to the Qt kit.
+for binary in "$exe" "$contents"/Frameworks/*.framework/Versions/A/Qt* "$contents"/PlugIns/*/*.dylib; do
+    echo "Checking $binary"
+    otool -arch arm64 -arch x86_64 -l "$binary" | awk -v target="$minimum" '
+        $1 == "minos" && $2 == target { matches++ }
+        $1 == "name" || $1 == "path" {
+            if ($2 !~ /^(@rpath|@loader_path|@executable_path|\/System\/Library|\/usr\/lib)\//) {
+                print "Unexpected dependency or search path:", $2
+                failed = 1
+            }
+        }
+        END {
+            if (matches != 2) {
+                print "Expected macOS", target, "for both architectures"
+                failed = 1
+            }
+            exit failed
+        }'
+done
+
+unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH QT_QPA_PLATFORM
+if [[ $(plutil -extract CFBundleVersion raw "$plist") != "$version" ||
+      $("$exe" --version) != "Version: $version" ]]; then
+    echo "Inconsistent Bandage versions" >&2
+    exit 1
 fi
+"$exe" --help >/dev/null  # --version alone does not load the minimal plugin.
 
-# Build Bandage.
-cd Bandage/
-$QT_PATH/clang_64/bin/qmake
-make
-
-# Add the necessary libraries so Bandage can be deployed.
-$QT_PATH/clang_64/bin/macdeployqt Bandage.app
-cp $QT_PATH/clang_64/plugins/platforms/libqminimal.dylib Bandage.app/Contents/PlugIns/platforms/libqminimal.dylib
-
-# Get the Bandage version number from the main.cpp file and replace its dots with underscores.
-cd ..
-VERSION_LINE=$(grep "setApplicationVersion" Bandage/program/main.cpp)
-IFS='"' read -ra ADDR <<< "$VERSION_LINE"
-VERSION="${ADDR[1]}"
-VERSION=${VERSION//\./_}
-
-# Zip Bandage, add the sample graph and clean up.
-ZIP="Bandage_Mac_v$VERSION.zip"
-ditto -c -k --sequesterRsrc --keepParent Bandage/Bandage.app $ZIP
-zip $ZIP sample_LastGraph 
-rm -rf Bandage/
+archive=Bandage-macOS-universal-v$version.zip
+ditto -c -k --sequesterRsrc --keepParent "$app" "$archive"
+du -sh "$app" "$archive"
+echo "Created $work/$archive"

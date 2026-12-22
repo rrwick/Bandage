@@ -272,7 +272,6 @@ win32:LIBS += -lpsapi
 win32:RC_FILE = images/myapp.rc
 
 macx {
-    QMAKE_MACOSX_DEPLOYMENT_TARGET = 11.0
     QMAKE_TARGET_BUNDLE_PREFIX = io.github.rrwick
     QMAKE_INFO_PLIST = $$PWD/program/Info.plist
     !macx-xcode:app_bundle {

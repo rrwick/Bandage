@@ -8,6 +8,10 @@
     <string>${ASSETCATALOG_COMPILER_APPICON_NAME}</string>
     <key>CFBundleIdentifier</key>
     <string>${PRODUCT_BUNDLE_IDENTIFIER}</string>
+    <key>CFBundleVersion</key>
+    <string>${QMAKE_FULL_VERSION}</string>
+    <key>CFBundleShortVersionString</key>
+    <string>${QMAKE_FULL_VERSION}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleSignature</key>
