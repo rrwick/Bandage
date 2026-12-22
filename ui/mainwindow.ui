@@ -13,10 +13,6 @@
   <property name="windowTitle">
    <string>Bandage</string>
   </property>
-  <property name="windowIcon">
-   <iconset resource="../images/images.qrc">
-    <normaloff>:/icons/icon.png</normaloff>:/icons/icon.png</iconset>
-  </property>
   <widget class="QWidget" name="centralWidget">
    <layout class="QHBoxLayout" name="horizontalLayout">
     <property name="spacing">

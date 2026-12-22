@@ -1,5 +1,6 @@
 <RCC>
     <qresource prefix="/icons">
+        <file>application.png</file>
         <file>icon.png</file>
         <file alias="about-light.png">Bandage.icon/Assets/light_mode_transparent.png</file>
         <file alias="about-dark.png">Bandage.icon/Assets/dark_mode_transparent.png</file>

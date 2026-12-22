@@ -74,12 +74,16 @@ MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
     m_fileToLoadOnStartup(fileToLoadOnStartup), m_drawGraphAfterLoad(drawGraphAfterLoad),
     m_uiState(NO_GRAPH_LOADED), m_blastSearchDialog(0), m_alreadyShown(false)
 {
-    ui->setupUi(this);
-
 #ifndef Q_OS_MACOS
     // On macOS, let the Dock use the bundle icon and its system-selected appearance.
-    QApplication::setWindowIcon(QIcon(QPixmap(":/icons/icon.png")));
+    // Supply small sizes first so X11 can use them even with a limited request size.
+    const QPixmap artwork(":/icons/application.png");
+    QIcon appIcon;
+    for (int size : {16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 256, 512})
+        appIcon.addPixmap(artwork.scaled(size, size, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+    QApplication::setWindowIcon(appIcon);
 #endif
+    ui->setupUi(this);
     ui->graphicsViewWidget->layout()->addWidget(g_graphicsView);
 
     srand(time(NULL));
