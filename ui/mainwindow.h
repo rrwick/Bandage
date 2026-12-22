@@ -56,7 +56,7 @@ private:
     double m_previousZoomSpinBoxValue;
     QThread * m_layoutThread;
     ogdf::FMMMLayout * m_fmmm;
-    QString m_imageFilter;
+    qsizetype m_imageFormat = 0;
     QString m_fileToLoadOnStartup;
     bool m_drawGraphAfterLoad;
     UiState m_uiState;
@@ -87,7 +87,7 @@ private:
     void setUiState(UiState uiState);
     void selectBasedOnContiguity(ContiguityStatus contiguityStatus);
     void setWidgetsFromSettings();
-    QString getDefaultImageFileName();
+    QString getImageSaveFileName(const QString & caption);
     void setNodeColourSchemeComboBox(NodeColourScheme nodeColourScheme);
     void setGraphScopeComboBox(GraphScope graphScope);
     bool ensureBlastTempDirectory();

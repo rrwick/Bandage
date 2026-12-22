@@ -26,7 +26,7 @@
 class QPainter;
 
 // Returns an empty string on success, or the reason the image could not be saved.
-QString writeGraphImage(const QString & filename, const QSize & size, bool svg,
+QString writeGraphImage(const QString & filename, const QSize & size, bool svg, bool transparent,
                         const std::function<void(QPainter *)> & render);
 
 #endif // IMAGEWRITER_H

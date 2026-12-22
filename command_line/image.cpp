@@ -71,6 +71,9 @@ int bandageImage(QStringList arguments)
     }
 
     QString error = checkForInvalidImageOptions(arguments);
+    const bool transparent = isOptionPresent("--transparent", &arguments);
+    if (error.isEmpty() && transparent && imageFileExtension == ".jpg")
+        error = "--transparent requires PNG or SVG output";
     if (error.length() > 0)
     {
         outputText("Bandage error: " + error, &err);
@@ -178,7 +181,7 @@ int bandageImage(QStringList arguments)
         height = width / sceneRectAspectRatio;
 
     const QString saveError = writeGraphImage(imageSaveFilename, QSize(width, height),
-                                              imageFileExtension == ".svg",
+                                              imageFileExtension == ".svg", transparent,
                                               [&scene](QPainter * painter) { scene.render(painter); });
     if (!saveError.isEmpty())
     {
@@ -203,6 +206,7 @@ void printImageUsage(QTextStream * out, bool all)
     text << "";
     text << "Options:  --height <int>      Image height (default: 1000)";
     text << "--width <int>       Image width (default: not set)";
+    text << "--transparent       Use a transparent background for PNG or SVG (default: white)";
     text << "--colors <file>     CSV or TSV file with node names in the first column and a column headed Colour or Color";
     text << "";
     text << "If only height or width is set, the other will be determined automatically. If both are set, the image will be exactly that size.";
@@ -227,6 +231,7 @@ QString checkForInvalidImageOptions(QStringList arguments)
     error = checkOptionForString("--colors", &arguments, QStringList(), "a path of csv file");
     if (error.length() > 0) return error;
 
+    checkOptionWithoutValue("--transparent", &arguments);
     return checkForInvalidOrExcessSettings(&arguments);
 }
 

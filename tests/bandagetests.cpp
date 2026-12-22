@@ -34,6 +34,7 @@
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSvgGenerator>
+#include <QSvgRenderer>
 #include <QTableWidget>
 #include <QWindow>
 #include <QDebug>
@@ -674,9 +675,11 @@ void BandageTests::saveFailure_data()
     QTest::newRow("positive-fasta") << QByteArray("saveEntireGraphToFastaOnlyPositiveNodes") << QString("FASTA (*.fasta)") << QString("graph.fasta");
     for (const QByteArray & action : {QByteArray("saveImageCurrentView"), QByteArray("saveImageEntireScene")})
     {
-        QTest::newRow(action + "-png") << action << QString("PNG (*.png)") << QString("graph.png");
+        QTest::newRow(action + "-png") << action << QString("PNG - white background (*.png)") << QString("graph.png");
+        QTest::newRow(action + "-transparent-png") << action << QString("PNG - transparent background (*.png)") << QString("graph.png");
         QTest::newRow(action + "-jpg") << action << QString("JPEG (*.jpg)") << QString("graph.jpg");
-        QTest::newRow(action + "-svg") << action << QString("SVG (*.svg)") << QString("graph.svg");
+        QTest::newRow(action + "-svg") << action << QString("SVG - white background (*.svg)") << QString("graph.svg");
+        QTest::newRow(action + "-transparent-svg") << action << QString("SVG - transparent background (*.svg)") << QString("graph.svg");
     }
 }
 
@@ -698,6 +701,9 @@ void BandageTests::saveFailure()
     const QString path = folder.filePath("missing/" + filename);
     g_graphicsView->setRotation(30.0);
     g_settings->positionTextNodeCentre = false;
+    const QBrush background = g_graphicsView->backgroundBrush();
+    QString initialFilter;
+    QString initialName;
     QStringList warnings;
     QTimer respond;
     connect(&respond, &QTimer::timeout, &window, [&]()
@@ -706,6 +712,8 @@ void BandageTests::saveFailure()
         if (auto *picker = qobject_cast<QFileDialog *>(modal))
         {
             // Bypass the dialog's own validation to simulate a directory disappearing.
+            initialFilter = picker->selectedNameFilter();
+            initialName = QFileInfo(picker->selectedFiles().value(0)).fileName();
             picker->selectNameFilter(filter);
             auto *edit = picker->findChild<QLineEdit *>("fileNameEdit");
             if (!edit)
@@ -724,6 +732,8 @@ void BandageTests::saveFailure()
     QVERIFY(QMetaObject::invokeMethod(&window, action.constData()));
     QCOMPARE(warnings.size(), 1);
     QVERIFY(warnings.first().contains(filename));
+    if (action.startsWith("saveImage"))
+        QCOMPARE(initialFilter, QString("PNG - white background (*.png)"));
     QCOMPARE(g_graphicsView->getRotation(), 30.0);
     QVERIFY(!g_settings->positionTextNodeCentre);
     QCOMPARE(g_memory->rememberedPath, folder.path());
@@ -746,14 +756,29 @@ void BandageTests::saveFailure()
         else
             QCOMPARE(contents.count('>'), action.endsWith("PositiveNodes") ? 44 : 88);
     }
-    else if (filename.endsWith(".svg"))
-    {
-        QFile svg(path);
-        QVERIFY(svg.open(QIODevice::ReadOnly));
-        QVERIFY(svg.readAll().contains("</svg>"));
-    }
     else
-        QVERIFY(!QImage(path).isNull());
+    {
+        QCOMPARE(initialFilter, filter);
+        QCOMPARE(initialName, filename);
+        QCOMPARE(g_graphicsView->backgroundBrush(), background);
+        QImage image;
+        if (filename.endsWith(".svg"))
+        {
+            QSvgRenderer svg(path);
+            QVERIFY(svg.isValid());
+            image = QImage(svg.viewBox().size(), QImage::Format_ARGB32);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            svg.render(&painter);
+        }
+        else
+            QVERIFY(image.load(path));
+        QVERIFY(!image.isNull());
+        if (filter.contains("transparent"))
+            QCOMPARE(image.pixelColor(0, 0).alpha(), 0);
+        else
+            QCOMPARE(image.pixelColor(0, 0), QColor(Qt::white));
+    }
 }
 
 // Exercise several batches without needing a large graph or a particular font.
@@ -801,7 +826,7 @@ void BandageTests::svgBatches()
 
     const QString path = folder.filePath("graph.svg");
     qint64 bytesDuringRender = 0;
-    const QString error = writeGraphImage(path, size, true, [&](QPainter * p)
+    const QString error = writeGraphImage(path, size, true, false, [&](QPainter * p)
     {
         drawSvgPaths(p);
         bytesDuringRender = static_cast<QSvgGenerator *>(p->device())->outputDevice()->pos();
@@ -825,7 +850,7 @@ void BandageTests::svgBatchFailure()
 
     // Gradients add document-local definitions that cannot be safely spliced
     // into an SVG whose header has already been written.
-    const QString error = writeGraphImage(file.fileName(), QSize(120, 100), true, [](QPainter * p)
+    const QString error = writeGraphImage(file.fileName(), QSize(120, 100), true, false, [](QPainter * p)
     {
         drawSvgPaths(p);
         QLinearGradient gradient(0, 0, 100, 100);

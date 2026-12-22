@@ -104,6 +104,21 @@ image_size narrow.png 50 "" --width 50
 image_size portrait.png 400 500 --width 400 --height 500
 image_size landscape.png 500 400 --width 500 --height 400
 
+check 0 "" "" image test.fastg transparent.png --transparent
+if [[ $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' default.png) == 1 &&
+      $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' transparent.png) == 0 ]]; then
+    result pass "PNG background is opaque by default and transparent on request"
+else
+    result fail "unexpected PNG background alpha"
+fi
+check 0 "" "" image test.fastg transparent.svg --transparent
+if grep -q '<rect ' test.svg && grep -q '<path ' transparent.svg && ! grep -q '<rect ' transparent.svg; then
+    result pass "transparent SVG omits the background rectangle"
+else
+    result fail "unexpected SVG background"
+fi
+expect_error "--transparent requires PNG or SVG output" image test.fastg transparent.jpg --transparent
+
 # The reason for the failed open varies by platform and locale.
 for extension in png jpg svg; do
     filename="missing dir/graph.$extension"

@@ -74,7 +74,7 @@
 
 MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
     QMainWindow(0),
-    ui(new Ui::MainWindow), m_layoutThread(0), m_fmmm(0), m_imageFilter("PNG (*.png)"),
+    ui(new Ui::MainWindow), m_layoutThread(0), m_fmmm(0),
     m_fileToLoadOnStartup(fileToLoadOnStartup), m_drawGraphAfterLoad(drawGraphAfterLoad),
     m_uiState(NO_GRAPH_LOADED), m_blastSearchDialog(0), m_alreadyShown(false)
 {
@@ -1188,20 +1188,38 @@ void MainWindow::determineContiguityFromSelectedNode()
 }
 
 
-QString MainWindow::getDefaultImageFileName()
+namespace
 {
-    QString fileNameAndPath = g_memory->rememberedPath + "/graph";
+struct ImageFormat
+{
+    QString filter;
+    QString extension;
+    bool transparent;
+};
 
-    if (m_imageFilter == "PNG (*.png)")
-        fileNameAndPath += ".png";
-    else if (m_imageFilter == "JPEG (*.jpg)")
-        fileNameAndPath += ".jpg";
-    else if (m_imageFilter == "SVG (*.svg)")
-        fileNameAndPath += ".svg";
-    else
-        fileNameAndPath += ".png";
+const ImageFormat imageFormats[] = {
+    {"PNG - white background (*.png)", ".png", false},
+    {"PNG - transparent background (*.png)", ".png", true},
+    {"JPEG (*.jpg)", ".jpg", false},
+    {"SVG - white background (*.svg)", ".svg", false},
+    {"SVG - transparent background (*.svg)", ".svg", true}
+};
+}
 
-    return fileNameAndPath;
+QString MainWindow::getImageSaveFileName(const QString & caption)
+{
+    QStringList filters;
+    for (const auto & format : imageFormats)
+        filters << format.filter;
+
+    const QString defaultName = g_memory->rememberedPath + "/graph" + imageFormats[m_imageFormat].extension;
+    QString selectedFilter = imageFormats[m_imageFormat].filter;
+    const QString filename = QFileDialog::getSaveFileName(this, caption, defaultName,
+                                                          filters.join(";;"), &selectedFilter);
+    const auto index = filters.indexOf(selectedFilter);
+    if (!filename.isEmpty() && index >= 0)
+        m_imageFormat = index;
+    return filename;
 }
 
 
@@ -1210,21 +1228,21 @@ void MainWindow::saveImageCurrentView()
     if (!checkForImageSave())
         return;
 
-    QString defaultFileNameAndPath = getDefaultImageFileName();
-
-    QString selectedFilter = m_imageFilter;
-    QString fullFileName = QFileDialog::getSaveFileName(this, "Save graph image (current view)",
-                                                        defaultFileNameAndPath,
-                                                        "PNG (*.png);;JPEG (*.jpg);;SVG (*.svg)",
-                                                        &selectedFilter);
-
+    const QString fullFileName = getImageSaveFileName("Save graph image (current view)");
     if (fullFileName.isEmpty())
         return;
 
-    m_imageFilter = selectedFilter;
+    const auto & format = imageFormats[m_imageFormat];
     const QString error = writeGraphImage(fullFileName, g_graphicsView->viewport()->size(),
-                                          selectedFilter == "SVG (*.svg)",
-                                          [](QPainter * painter) { g_graphicsView->render(painter); });
+                                          format.extension == ".svg", format.transparent, [&](QPainter * painter)
+    {
+        // The view paints its own white canvas on top of the image background.
+        const QBrush background = g_graphicsView->backgroundBrush();
+        auto restore = qScopeGuard([background]() { g_graphicsView->setBackgroundBrush(background); });
+        if (format.transparent)
+            g_graphicsView->setBackgroundBrush(Qt::NoBrush);
+        g_graphicsView->render(painter);
+    });
     imageSaveFinished(fullFileName, error);
 }
 
@@ -1233,19 +1251,11 @@ void MainWindow::saveImageEntireScene()
     if (!checkForImageSave())
         return;
 
-    QString defaultFileNameAndPath = getDefaultImageFileName();
-
-    QString selectedFilter = m_imageFilter;
-    QString fullFileName = QFileDialog::getSaveFileName(this,
-                                                        "Save graph image (entire scene)",
-                                                        defaultFileNameAndPath,
-                                                        "PNG (*.png);;JPEG (*.jpg);;SVG (*.svg)",
-                                                        &selectedFilter);
-
-    const bool svg = selectedFilter == "SVG (*.svg)";
+    const QString fullFileName = getImageSaveFileName("Save graph image (entire scene)");
     if (fullFileName != "") //User did not hit cancel
     {
-        m_imageFilter = selectedFilter;
+        const auto & format = imageFormats[m_imageFormat];
+        const bool svg = format.extension == ".svg";
 
         const QSize imageSize = g_absoluteZoom * m_scene->sceneRect().size().toSize();
         if (!svg)
@@ -1274,7 +1284,7 @@ void MainWindow::saveImageEntireScene()
             }
         }
 
-        const QString error = writeGraphImage(fullFileName, imageSize, svg, [this](QPainter * painter)
+        const QString error = writeGraphImage(fullFileName, imageSize, svg, format.transparent, [this](QPainter * painter)
         {
             // Only override the view while rendering, after all size checks and prompts.
             const bool centreLabels = g_settings->positionTextNodeCentre;

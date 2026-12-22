@@ -43,7 +43,7 @@ protected:
     }
 };
 
-QString writeGraphImage(const QString & filename, const QSize & size, bool svg,
+QString writeGraphImage(const QString & filename, const QSize & size, bool svg, bool transparent,
                         const std::function<void(QPainter *)> & render)
 {
     ImageSaveFile file(filename);
@@ -56,7 +56,8 @@ QString writeGraphImage(const QString & filename, const QSize & size, bool svg,
         QPainter painter;
         if (!painter.begin(device))
             return false;
-        painter.fillRect(QRect(QPoint(), size), Qt::white);
+        if (!transparent)
+            painter.fillRect(QRect(QPoint(), size), Qt::white);
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setRenderHint(QPainter::TextAntialiasing);
         render(&painter);
@@ -74,13 +75,19 @@ QString writeGraphImage(const QString & filename, const QSize & size, bool svg,
     }
     else
     {
+        const QByteArray format = QFileInfo(filename).suffix().toLower().toLatin1();
+        if (transparent && format != "png")
+            return "Please use a .png filename for a transparent PNG.";
+
         QImage image(size, QImage::Format_ARGB32);
         if (image.isNull())
             return "Could not create an image of this size.";
+        if (transparent)
+            image.fill(Qt::transparent);
         if (!paint(&image))
             return "Could not render the image.";
 
-        QImageWriter writer(&file, QFileInfo(filename).suffix().toLower().toLatin1());
+        QImageWriter writer(&file, format);
         if (!writer.write(image))
             return file.error() == QFileDevice::NoError ? writer.errorString() : file.errorString();
     }
