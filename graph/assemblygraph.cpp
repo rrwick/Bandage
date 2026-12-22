@@ -2754,10 +2754,8 @@ void AssemblyGraph::duplicateNodePair(DeBruijnNode * node, MyGraphicsScene * sce
     else
         depthRelativeToMeanDrawnDepth = originalPosNode->getDepth() / meanDrawnDepth;
 
-    originalPosNode->setDepthRelativeToMeanDrawnDepth(depthRelativeToMeanDrawnDepth);
-    originalNegNode->setDepthRelativeToMeanDrawnDepth(depthRelativeToMeanDrawnDepth);
-    newPosNode->setDepthRelativeToMeanDrawnDepth(depthRelativeToMeanDrawnDepth);
-    newPosNode->setDepthRelativeToMeanDrawnDepth(depthRelativeToMeanDrawnDepth);
+    for (auto * strand : {originalPosNode, originalNegNode, newPosNode, newNegNode})
+        strand->setDepthRelativeToMeanDrawnDepth(depthRelativeToMeanDrawnDepth);
 
     duplicateGraphicsNode(originalPosNode, newPosNode, scene);
     duplicateGraphicsNode(originalNegNode, newNegNode, scene);

@@ -106,6 +106,18 @@ image_size landscape.png 500 400 --width 500 --height 400
 image_size thick.png 500 400 --width 500 --height 400 --nodewidth 10000
 expect_error "Value of --nodewidth must be between 0.5 and 10000 (inclusive)" image test.fastg invalid.png --nodewidth 10001
 
+# A single horizontal node gives a taller image as its strands move apart.
+printf 'S\t1\t*\tLN:i:100\n' > strands.gfa
+strand_options=(--double --nodelen 1000000 --width 500)
+check 0 "" "" image strands.gfa together.png "${strand_options[@]}" --doubsep 0
+check 0 "" "" image strands.gfa apart.png "${strand_options[@]}" --doubsep 9.5
+if together=$("${identify_image[@]}" -format '%h' together.png) &&
+   apart=$("${identify_image[@]}" -format '%h' apart.png) && (( apart > together )); then
+    result pass "--doubsep increases strand separation"
+else
+    result fail "--doubsep did not increase strand separation"
+fi
+
 check 0 "" "" image test.fastg transparent.png --transparent
 if [[ $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' default.png) == 1 &&
       $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' transparent.png) == 0 ]]; then

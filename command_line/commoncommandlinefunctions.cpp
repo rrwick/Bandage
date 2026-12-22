@@ -423,6 +423,8 @@ void parseSettings(QStringList arguments)
     }
     if (isOptionPresent("--edgelen", &arguments))
         g_settings->edgeLength = getFloatOption("--edgelen", &arguments);
+    if (isOptionPresent("--doubsep", &arguments))
+        g_settings->doubleModeNodeSeparation = getFloatOption("--doubsep", &arguments);
 
     if (isOptionPresent("--iter", &arguments))
     {

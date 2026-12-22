@@ -2407,15 +2407,23 @@ void BandageTests::duplicateNodePicking()
     QVERIFY(g_assemblyGraph->mergeNodes({nodes.value("1+"), nodes.value("2+")}, &scene, true));
     g_assemblyGraph->duplicateNodePair(nodes.value("3+"), &scene);
 
-    // The copies overlap. Each must be pickable along its own shaft.
+    // All four strands share the split depth. The copies overlap, but
+    // each must be pickable along its own shaft.
+    const double relativeDepth = nodes.value("3+")->getDepthRelativeToMeanDrawnDepth();
+    QVERIFY(relativeDepth < 1.0);
     for (auto name : {"3+", "3-", "3_copy+", "3_copy-"})
     {
-        QVERIFY(nodes.value(name));
-        auto * item = nodes.value(name)->getGraphicsItemNode();
+        auto * node = nodes.value(name);
+        QVERIFY(node);
+        QCOMPARE(node->getDepthRelativeToMeanDrawnDepth(), relativeDepth);
+        auto * item = node->getGraphicsItemNode();
         QVERIFY(item);
         for (double fraction : {0.1, 0.5, 0.9})
             QVERIFY2(scene.items(item->findLocationOnPath(fraction)).contains(item), name);
     }
+    // The two copies are horizontal mirror images, including their widths.
+    QCOMPARE(nodes.value("3_copy-")->getGraphicsItemNode()->shape().boundingRect().height(),
+             nodes.value("3_copy+")->getGraphicsItemNode()->shape().boundingRect().height());
 }
 
 void BandageTests::nodeNameLabels_data()
@@ -3177,9 +3185,11 @@ void BandageTests::commandLineSettings()
     QCOMPARE(g_settings->maxDepthRange.val, 2.1);
 
     QCOMPARE(g_settings->doubleMode, false);
-    commandLineSettings = QString("--double").split(" ");
+    QCOMPARE(g_settings->doubleModeNodeSeparation.val, 2.0);
+    commandLineSettings = QString("--double --doubsep 3.5").split(" ");
     parseSettings(commandLineSettings);
     QCOMPARE(g_settings->doubleMode, true);
+    QCOMPARE(g_settings->doubleModeNodeSeparation.val, 3.5);
 
     QCOMPARE(g_settings->nodeLengthMode, AUTO_NODE_LENGTH);
     commandLineSettings = QString("--nodelen 10000").split(" ");
