@@ -103,6 +103,8 @@ image_size wide.png 500 "" --width 500
 image_size narrow.png 50 "" --width 50
 image_size portrait.png 400 500 --width 400 --height 500
 image_size landscape.png 500 400 --width 500 --height 400
+image_size thick.png 500 400 --width 500 --height 400 --nodewidth 10000
+expect_error "Value of --nodewidth must be between 0.5 and 10000 (inclusive)" image test.fastg invalid.png --nodewidth 10001
 
 check 0 "" "" image test.fastg transparent.png --transparent
 if [[ $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' default.png) == 1 &&

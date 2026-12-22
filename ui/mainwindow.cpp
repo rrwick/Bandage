@@ -39,6 +39,8 @@
 #include <QTextStream>
 #include <QScrollBar>
 #include <QScopeGuard>
+#include <QSignalBlocker>
+#include <cmath>
 #include "settingsdialog.h"
 #include <stdlib.h>
 #include <time.h>
@@ -94,9 +96,8 @@ MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
 
     srand(time(NULL));
 
-    m_previousZoomSpinBoxValue = ui->zoomSpinBox->value();
-    ui->zoomSpinBox->setMinimum(g_settings->minZoom * 100.0);
-    ui->zoomSpinBox->setMaximum(g_settings->maxZoom * 100.0);
+    ui->zoomSpinBox->setRange(g_settings->minZoom * 100.0, g_settings->maxZoom * 100.0);
+    ui->nodeWidthSpinBox->setRange(g_settings->averageNodeWidth.min, g_settings->averageNodeWidth.max);
 
     //The normal height of the QPlainTextEdit objects is a bit much,
     //so fix them at a smaller height.
@@ -136,7 +137,7 @@ MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
     connect(ui->actionExit, SIGNAL(triggered()), this, SLOT(close()));
     connect(ui->graphScopeComboBox, SIGNAL(currentIndexChanged(int)), this, SLOT(graphScopeChanged()));
     connect(ui->zoomSpinBox, SIGNAL(valueChanged(double)), this, SLOT(zoomSpinBoxChanged()));
-    connect(m_graphicsViewZoom, SIGNAL(zoomed()), this, SLOT(zoomedWithMouseWheel()));
+    connect(m_graphicsViewZoom, SIGNAL(zoomed()), this, SLOT(updateZoomSpinBox()));
     connect(ui->actionCopy_selected_node_sequences_to_clipboard, SIGNAL(triggered()), this, SLOT(copySelectedSequencesToClipboardActionTriggered()));
     connect(ui->actionSave_selected_node_sequences_to_FASTA, SIGNAL(triggered()), this, SLOT(saveSelectedSequencesToFileActionTriggered()));
     connect(ui->actionCopy_selected_node_path_to_clipboard, SIGNAL(triggered(bool)), this, SLOT(copySelectedPathToClipboard()));
@@ -898,34 +899,24 @@ void MainWindow::layoutGraph()
 
 void MainWindow::zoomSpinBoxChanged()
 {
-    double newValue = ui->zoomSpinBox->value();
-    double zoomFactor = newValue / m_previousZoomSpinBoxValue;
+    const double zoom = ui->zoomSpinBox->value() / 100.0;
+    m_graphicsViewZoom->gentleZoom(zoom / g_absoluteZoom, SPIN_BOX);
     setZoomSpinBoxStep();
-
-    m_graphicsViewZoom->gentleZoom(zoomFactor, SPIN_BOX);
-
-    m_previousZoomSpinBoxValue = newValue;
 }
 
 void MainWindow::setZoomSpinBoxStep()
 {
-    double newSingleStep = ui->zoomSpinBox->value() * (g_settings->zoomFactor - 1.0) * 100.0;
-
-    //Round up to nearest 0.1
-    newSingleStep = int((newSingleStep + 0.1) * 10.0) / 10.0;
-
-    ui->zoomSpinBox->setSingleStep(newSingleStep);
+    const double step = ui->zoomSpinBox->value() * (g_settings->zoomFactor - 1.0) * 100.0;
+    // Round up to a hundredth of a percentage point, even at minimum zoom.
+    ui->zoomSpinBox->setSingleStep(std::ceil(step * 100.0) / 100.0);
 }
 
 
-void MainWindow::zoomedWithMouseWheel()
+void MainWindow::updateZoomSpinBox()
 {
-    ui->zoomSpinBox->blockSignals(true);
-    double newSpinBoxValue = g_absoluteZoom * 100.0;
-    ui->zoomSpinBox->setValue(newSpinBoxValue);
+    const QSignalBlocker blocker(ui->zoomSpinBox);
+    ui->zoomSpinBox->setValue(g_absoluteZoom * 100.0);
     setZoomSpinBoxStep();
-    m_previousZoomSpinBoxValue = newSpinBoxValue;
-    ui->zoomSpinBox->blockSignals(false);
 }
 
 
@@ -938,37 +929,15 @@ void MainWindow::zoomToFitScene()
 
 void MainWindow::zoomToFitRect(QRectF rect)
 {
-    double startingZoom = g_graphicsView->transform().m11();
     g_graphicsView->fitInView(rect, Qt::KeepAspectRatio);
-    double endingZoom = g_graphicsView->transform().m11();
-    double zoomFactor = endingZoom / startingZoom;
-    g_absoluteZoom *= zoomFactor;
-    double newSpinBoxValue = ui->zoomSpinBox->value() * zoomFactor;
-
-    double minZoom = std::max(g_settings->minZoom, g_settings->minZoomOnGraphDraw);
-
-    //Limit the zoom to the minimum and maximum
-    if (g_absoluteZoom < minZoom)
-    {
-        double newZoomFactor = minZoom / g_absoluteZoom;
-        m_graphicsViewZoom->gentleZoom(newZoomFactor, SPIN_BOX);
-        g_absoluteZoom *= newZoomFactor;
-        g_absoluteZoom = minZoom;
-        newSpinBoxValue = minZoom * 100.0;
-    }
-    if (g_absoluteZoom > g_settings->maxAutomaticZoom)
-    {
-        double newZoomFactor = g_settings->maxAutomaticZoom / g_absoluteZoom;
-        m_graphicsViewZoom->gentleZoom(newZoomFactor, SPIN_BOX);
-        g_absoluteZoom *= newZoomFactor;
-        g_absoluteZoom = g_settings->maxAutomaticZoom;
-        newSpinBoxValue = g_settings->maxAutomaticZoom * 100.0;
-    }
-
-    ui->zoomSpinBox->blockSignals(true);
-    ui->zoomSpinBox->setValue(newSpinBoxValue);
-    m_previousZoomSpinBoxValue = newSpinBoxValue;
-    ui->zoomSpinBox->blockSignals(false);
+    // Measure the actual scale, independent of rotation and spin box rounding.
+    const QTransform transform = g_graphicsView->transform();
+    g_absoluteZoom = std::hypot(transform.m11(), transform.m12());
+    const double minZoom = std::max(g_settings->minZoom, g_settings->minZoomOnGraphDraw);
+    const double target = std::clamp(g_absoluteZoom, minZoom, g_settings->maxAutomaticZoom);
+    if (target != g_absoluteZoom)
+        m_graphicsViewZoom->gentleZoom(target / g_absoluteZoom, SPIN_BOX);
+    updateZoomSpinBox();
 }
 
 
@@ -1258,6 +1227,14 @@ void MainWindow::saveImageEntireScene()
         const bool svg = format.extension == ".svg";
 
         const QSize imageSize = g_absoluteZoom * m_scene->sceneRect().size().toSize();
+        if (imageSize.isEmpty())
+        {
+            QMessageBox::information(this, "Image too small",
+                                     QString("At the current zoom level, the image would be %1x%2 pixels. "
+                                             "Please zoom in before saving the entire scene.")
+                                     .arg(imageSize.width()).arg(imageSize.height()));
+            return;
+        }
         if (!svg)
         {
             if (imageSize.width() > 32767 || imageSize.height() > 32767)
@@ -1445,7 +1422,7 @@ void MainWindow::openSettingsDialog()
         //each GraphicsItemNode.
         if (settingsBefore.depthEffectOnWidth != g_settings->depthEffectOnWidth ||
                 settingsBefore.depthPower != g_settings->depthPower)
-            g_assemblyGraph->recalculateAllNodeWidths();
+            updateNodeWidths();
 
         //If any of the colours changed, reset the node colours now.
         if (settingsBefore.uniformPositiveNodeColour != g_settings->uniformPositiveNodeColour ||
@@ -2260,7 +2237,13 @@ void MainWindow::setSelectedEdgesWidgetsVisibility(bool visible)
 void MainWindow::nodeWidthChanged()
 {
     g_settings->averageNodeWidth = ui->nodeWidthSpinBox->value();
+    updateNodeWidths();
+}
+
+void MainWindow::updateNodeWidths()
+{
     g_assemblyGraph->recalculateAllNodeWidths();
+    m_scene->setSceneRectangle();
     g_graphicsView->viewport()->update();
 }
 
@@ -2556,8 +2539,7 @@ void MainWindow::changeNodeDepth()
                                              changeNodeDepthDialog.getNewDepth());
         selectionChanged();
         g_assemblyGraph->recalculateAllDepthsRelativeToDrawnMean();
-        g_assemblyGraph->recalculateAllNodeWidths();
-        g_graphicsView->viewport()->update();
+        updateNodeWidths();
     }
 }
 

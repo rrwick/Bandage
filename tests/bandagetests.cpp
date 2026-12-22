@@ -22,6 +22,7 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #ifdef Q_OS_MACOS
 #include <QFileOpenEvent>
@@ -33,6 +34,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QScopedValueRollback>
+#include <QScrollBar>
 #include <QSvgGenerator>
 #include <QSvgRenderer>
 #include <QTableWidget>
@@ -89,8 +91,10 @@ private slots:
     void svgBatches();
     void svgBatchFailure();
     void svgBatchShortWrite();
-    void oversizedImageExport_data();
-    void oversizedImageExport();
+    void imageSizeLimits_data();
+    void imageSizeLimits();
+    void nodeWidthAndZoom();
+    void zoomToSelection();
     void queryFileValidation();
     void blastTempDirectory();
     void blastTempFileFailures();
@@ -889,17 +893,23 @@ void BandageTests::svgBatchShortWrite()
     QCOMPARE(buffer.writes, 2);
 }
 
-void BandageTests::oversizedImageExport_data()
+void BandageTests::imageSizeLimits_data()
 {
     QTest::addColumn<QSize>("size");
+    QTest::addColumn<double>("scale");
+    QTest::addColumn<bool>("svg");
     QTest::addColumn<bool>("expectQuestion");
-    QTest::newRow("too wide") << QSize(32768, 100) << false;
-    QTest::newRow("decline large image") << QSize(8000, 7000) << true;
+    QTest::newRow("too wide") << QSize(32768, 100) << 1.0 << false << false;
+    QTest::newRow("decline large image") << QSize(8000, 7000) << 1.0 << false << true;
+    QTest::newRow("zero height") << QSize(1000, 100) << 0.001 << false << false;
+    QTest::newRow("zero width SVG") << QSize(100, 1000) << 0.001 << true << false;
 }
 
-void BandageTests::oversizedImageExport()
+void BandageTests::imageSizeLimits()
 {
     QFETCH(QSize, size);
+    QFETCH(double, scale);
+    QFETCH(bool, svg);
     QFETCH(bool, expectQuestion);
     createGlobals();
     MainWindow window;
@@ -909,7 +919,7 @@ void BandageTests::oversizedImageExport()
     QTRY_VERIFY(!g_graphicsView->scene()->items().isEmpty());
 
     // Exercise the size checks without allocating a large image.
-    QScopedValueRollback<double> zoom(g_absoluteZoom, 1.0);
+    QScopedValueRollback<double> zoom(g_absoluteZoom, scale);
     g_graphicsView->scene()->setSceneRect(QRectF(QPointF(), size));
     g_graphicsView->setRotation(30.0);
     g_settings->positionTextNodeCentre = false;
@@ -926,7 +936,14 @@ void BandageTests::oversizedImageExport()
     {
         auto *modal = QApplication::activeModalWidget();
         if (auto *picker = qobject_cast<QFileDialog *>(modal))
-            picker->QDialog::accept(); // Use the default graph.png.
+        {
+            if (svg)
+            {
+                picker->selectNameFilter("SVG - white background (*.svg)");
+                picker->selectFile("graph.svg");
+            }
+            picker->QDialog::accept();
+        }
         else if (auto *box = qobject_cast<QMessageBox *>(modal))
         {
             message = box->text();
@@ -943,13 +960,114 @@ void BandageTests::oversizedImageExport()
     });
     respond.start(10);
     QVERIFY(QMetaObject::invokeMethod(&window, "saveImageEntireScene"));
-    QVERIFY(message.contains(QString("%1x%2").arg(size.width()).arg(size.height())));
+    const QSize pixels = scale * size;
+    QVERIFY(message.contains(QString("%1x%2").arg(pixels.width()).arg(pixels.height())));
+    if (pixels.isEmpty())
+        QVERIFY(message.contains("zoom in", Qt::CaseInsensitive));
     QCOMPARE(declined, expectQuestion);
     QVERIFY(QDir(folder.path()).isEmpty());
     QCOMPARE(g_graphicsView->getRotation(), 30.0);
     QVERIFY(!g_settings->positionTextNodeCentre);
     QCOMPARE(g_graphicsView->transform(), transform);
     QVERIFY(unchangedDuringPrompt);
+}
+
+void BandageTests::nodeWidthAndZoom()
+{
+    createGlobals();
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\t*\tLN:i:12000000\n");
+    graph.close();
+    // A long straight node spans several viewports even at minimum zoom.
+    g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
+    g_settings->manualNodeLengthPerMegabase = 200000;
+    g_settings->nodeSegmentLength = 1000;
+    g_settings->averageNodeWidth = 10000;
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    window.resize(1200, 800);
+    window.show();
+    auto *width = window.findChild<QDoubleSpinBox *>("nodeWidthSpinBox");
+    auto *zoom = window.findChild<QDoubleSpinBox *>("zoomSpinBox");
+    QVERIFY(width && zoom);
+    QCOMPARE(width->minimum(), 0.5);
+    QCOMPARE(width->maximum(), 10000.0);
+    QCOMPARE(width->value(), 10000.0);
+    QCOMPARE(zoom->minimum(), 0.1);
+    QCOMPARE(zoom->maximum(), 10000.0);
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, graph.fileName())));
+    QVERIFY(QMetaObject::invokeMethod(&window, "drawGraph"));
+    auto *scene = g_graphicsView->scene();
+    QTRY_COMPARE(scene->items().size(), 1);
+    QCOMPARE(zoom->value(), 20.0);
+    zoom->setValue(0.1);
+    QCOMPARE(g_absoluteZoom, 0.001);
+    QCOMPARE(zoom->singleStep(), 0.01);
+    zoom->stepUp();
+    QCOMPARE(zoom->value(), 0.11);
+    QCOMPARE(g_absoluteZoom, 0.0011);
+    zoom->stepDown();
+    QTest::keyClick(g_graphicsView, Qt::Key_Minus);
+    QCOMPARE(g_absoluteZoom, 0.001);
+    QCOMPARE(g_graphicsView->transform().m11(), 0.001);
+
+    auto *item = scene->items().first();
+    const QPointF centre = item->boundingRect().center();
+    g_graphicsView->centerOn(centre);
+    auto *scroll = g_graphicsView->horizontalScrollBar();
+    const int before = scroll->value();
+    QTest::keyClick(g_graphicsView, Qt::Key_Right);
+    QVERIFY(scroll->value() > before);
+    QTest::mouseClick(g_graphicsView->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      g_graphicsView->mapFromScene(centre));
+    QVERIFY(item->isSelected());
+}
+
+void BandageTests::zoomToSelection()
+{
+    createGlobals();
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\t*\tLN:i:1000\n");
+    graph.close();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    window.resize(1200, 800);
+    window.show();
+    QVERIFY(QMetaObject::invokeMethod(&window, "loadGraph", Q_ARG(QString, graph.fileName())));
+    QVERIFY(QMetaObject::invokeMethod(&window, "drawGraph"));
+    auto *scene = g_graphicsView->scene();
+    QTRY_COMPARE(scene->items().size(), 1);
+    auto *width = window.findChild<QDoubleSpinBox *>("nodeWidthSpinBox");
+    auto *zoom = window.findChild<QDoubleSpinBox *>("zoomSpinBox");
+    QVERIFY(width && zoom);
+    const QRectF original = scene->sceneRect();
+    width->setValue(10000);
+    QVERIFY(scene->sceneRect().contains(scene->itemsBoundingRect()));
+    QVERIFY(scene->sceneRect().height() > 10000);
+    width->setValue(5);
+    QCOMPARE(scene->sceneRect(), original);
+
+    // Keyboard zoom has more precision than the displayed percentage.
+    scene->items().first()->setSelected(true);
+    zoom->setValue(0.1);
+    QTest::keyClick(g_graphicsView, Qt::Key_Plus);
+    QCOMPARE(zoom->value(), 0.11);
+    QVERIFY(QMetaObject::invokeMethod(&window, "zoomToSelection"));
+    QVERIFY(g_absoluteZoom > 0.2 && g_absoluteZoom < 10.0);
+    QCOMPARE(g_absoluteZoom, g_graphicsView->transform().m11());
+    QVERIFY(qAbs(zoom->value() - g_absoluteZoom * 100) <= 0.005);
+    QVERIFY(zoom->singleStep() > 0.1);
+    zoom->setValue(100);
+    QCOMPARE(g_graphicsView->transform().m11(), 1.0);
+
+    // At a quarter turn m11 is zero, but the zoom must remain usable.
+    g_graphicsView->setRotation(90.0);
+    QVERIFY(QMetaObject::invokeMethod(&window, "zoomToSelection"));
+    QVERIFY(g_absoluteZoom > 0.2 && g_absoluteZoom < 10.0);
+    QCOMPARE(g_absoluteZoom, g_graphicsView->transform().m12());
+    QVERIFY(qAbs(zoom->value() - g_absoluteZoom * 100) <= 0.005);
 }
 
 void BandageTests::blastTempDirectory()

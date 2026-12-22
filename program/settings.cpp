@@ -36,7 +36,7 @@ Settings::Settings()
     nodeSegmentLength = FloatSetting(20.0, 1.0, 1000.0);
     componentSeparation = FloatSetting(50.0, 0, 1000.0);
 
-    averageNodeWidth = FloatSetting(5.0, 0.5, 1000.0);
+    averageNodeWidth = FloatSetting(5.0, 0.5, 10000.0);
     depthEffectOnWidth = FloatSetting(0.5, 0.0, 1.0);
     depthPower = FloatSetting(0.5, 0.0, 1.0);
 
@@ -56,7 +56,7 @@ Settings::Settings()
     blastQueryFilename = "";
     unnamedQueryDefaultName = "unnamed";
 
-    minZoom = 0.01;
+    minZoom = 0.001;
     minZoomOnGraphDraw = 0.2;
     maxZoom = 100.0;
     maxAutomaticZoom = 10.0;

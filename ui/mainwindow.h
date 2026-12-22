@@ -53,7 +53,6 @@ private:
     MyGraphicsScene * m_scene;
 
     GraphicsViewZoom * m_graphicsViewZoom;
-    double m_previousZoomSpinBoxValue;
     QThread * m_layoutThread;
     ogdf::FMMMLayout * m_fmmm;
     qsizetype m_imageFormat = 0;
@@ -81,7 +80,7 @@ private:
     void getSelectedNodeInfo(int & selectedNodeCount, QString & selectedNodeCountText, QString & selectedNodeListText, QString & selectedNodeLengthText, QString &selectedNodeDepthText);
     QString getSelectedEdgeListText();
     std::vector<DeBruijnNode *> getNodesFromLineEdit(QLineEdit * lineEdit, bool exactMatch, std::vector<QString> * nodesNotInGraph = 0);
-    void setSceneRectangle();
+    void updateNodeWidths();
     void loadGraph2(GraphFileType graphFileType, QString filename);
     void setInfoTexts();
     void setUiState(UiState uiState);
@@ -113,7 +112,7 @@ private slots:
     void graphScopeChanged();
     void drawGraph();
     void zoomSpinBoxChanged();
-    void zoomedWithMouseWheel();
+    void updateZoomSpinBox();
     void copySelectedSequencesToClipboardActionTriggered();
     void copySelectedSequencesToClipboard();
     void saveSelectedSequencesToFileActionTriggered();
