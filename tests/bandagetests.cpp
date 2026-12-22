@@ -23,6 +23,9 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QFileDialog>
+#ifdef Q_OS_MACOS
+#include <QFileOpenEvent>
+#endif
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -127,6 +130,10 @@ private slots:
     void nodeNameRendering();
     void layoutCancelled();
     void quitDuringLayout();
+#ifdef Q_OS_MACOS
+    void finderOpen();
+    void finderOpenDuringLayout();
+#endif
     void tabOrder();
     void blastQueryBoxAfterGraphEdit();
     void blastQueryBoxAfterRename();
@@ -2346,6 +2353,64 @@ void BandageTests::quitDuringLayout()
         QVERIFY(!window.isVisible());
     }
 }
+
+#ifdef Q_OS_MACOS
+void BandageTests::finderOpen()
+{
+    createGlobals();
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QTemporaryDir dir;
+    const QString first = dir.filePath(QString::fromUtf8("Graph café 日本語.gfa"));
+    const QString second = testDirectory + "test_query_paths.gfa";
+    QVERIFY(QFile::copy(testDirectory + "test_plasmids.gfa", first));
+    auto openFile = [](const QString & path) {
+        QFileOpenEvent event(QUrl::fromLocalFile(path));
+        QApplication::sendEvent(qApp, &event);
+    };
+
+    // On launch, Qt can deliver a whole selection before the window is ready.
+    openFile(first);
+    openFile(second);
+    window.show();
+    QTRY_COMPARE(window.windowTitle(), "Bandage - " + first);
+    QVERIFY(g_assemblyGraph->m_deBruijnGraphNodes.contains("232+"));
+    QVERIFY(g_graphicsView->scene()->items().isEmpty());
+
+    // Don't replace a graph while another operation is using it.
+    MyProgressDialog progress(&window, "Busy", false);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.show();
+    openFile(second);
+    QApplication::processEvents();
+    QCOMPARE(window.windowTitle(), "Bandage - " + first);
+    progress.hide();
+    QTRY_COMPARE(window.windowTitle(), "Bandage - " + second);
+
+    // A user can also explicitly open an unregistered format.
+    openFile(testDirectory + "test.fastg");
+    QTRY_COMPARE(g_assemblyGraph->m_deBruijnGraphNodes.size(), 88);
+}
+
+void BandageTests::finderOpenDuringLayout()
+{
+    createGlobals();
+    const QString first = testDirectory + "big_test.LastGraph";
+    const QString second = testDirectory + "test_plasmids.gfa";
+    MainWindow window(first, true); // Bandage load <graph> --draw
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    window.show();
+    QCoreApplication::sendPostedEvents(&window, QEvent::MetaCall);
+    QCOMPARE(window.windowTitle(), "Bandage - " + first);
+    QVERIFY(window.findChild<MyProgressDialog *>());
+
+    QFileOpenEvent event(QUrl::fromLocalFile(second));
+    QApplication::sendEvent(qApp, &event);
+    QTRY_COMPARE_WITH_TIMEOUT(window.windowTitle(), "Bandage - " + second, 60000);
+    QVERIFY(!window.findChild<MyProgressDialog *>());
+    QVERIFY(g_graphicsView->scene()->items().isEmpty());
+}
+#endif
 
 //The Tab key should move through these widgets in the order they appear.
 void BandageTests::tabOrder()

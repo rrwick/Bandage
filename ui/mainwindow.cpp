@@ -20,6 +20,10 @@
 #include "../program/textfile.h"
 #include "ui_mainwindow.h"
 #include <QFileDialog>
+#ifdef Q_OS_MACOS
+#include <QFileOpenEvent>
+#include <QTimer>
+#endif
 #include <QLatin1String>
 #include <QTextStream>
 #include <QLocale>
@@ -74,8 +78,10 @@ MainWindow::MainWindow(QString fileToLoadOnStartup, bool drawGraphAfterLoad) :
     m_fileToLoadOnStartup(fileToLoadOnStartup), m_drawGraphAfterLoad(drawGraphAfterLoad),
     m_uiState(NO_GRAPH_LOADED), m_blastSearchDialog(0), m_alreadyShown(false)
 {
-#ifndef Q_OS_MACOS
-    // On macOS, let the Dock use the bundle icon and its system-selected appearance.
+#ifdef Q_OS_MACOS
+    // Finder sends file-open events to the application, including at launch.
+    qApp->installEventFilter(this);
+#else
     // Supply small sizes first so X11 can use them even with a limited request size.
     const QPixmap artwork(":/icons/application.png");
     QIcon appIcon;
@@ -325,6 +331,47 @@ void MainWindow::loadCSV(QString fullFileName)
         QMessageBox::information(this, "CSV loaded", errormsg);
 }
 
+
+#ifdef Q_OS_MACOS
+bool MainWindow::eventFilter(QObject * object, QEvent * event)
+{
+    if (object == qApp && event->type() == QEvent::FileOpen)
+    {
+        const QString path = static_cast<QFileOpenEvent *>(event)->url().toLocalFile();
+        if (path.isEmpty())
+            return false;
+
+        // Qt delivers a Finder selection as consecutive events, one per file.
+        // Wait until the next event loop turn and open only the first.
+        if (m_pendingFile.isEmpty())
+        {
+            m_pendingFile = path;
+            QTimer::singleShot(0, this, &MainWindow::openPendingFile);
+        }
+        return true;
+    }
+    return QMainWindow::eventFilter(object, event);
+}
+
+void MainWindow::openPendingFile()
+{
+    // Loading and other operations process events while still using the graph.
+    if (!m_alreadyShown || m_layoutThread || QApplication::modalWindow())
+    {
+        QTimer::singleShot(100, this, &MainWindow::openPendingFile);
+        return;
+    }
+    const QString path = m_pendingFile;
+    m_pendingFile.clear();
+    if (!isVisible())
+        return;
+    if (isMinimized())
+        setWindowState(windowState() & ~Qt::WindowMinimized);
+    raise();
+    activateWindow();
+    loadGraph(path);
+}
+#endif
 
 void MainWindow::loadGraph(QString fullFileName)
 {

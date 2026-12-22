@@ -273,6 +273,16 @@ win32:RC_FILE = images/myapp.rc
 
 macx {
     QMAKE_MACOSX_DEPLOYMENT_TARGET = 11.0
+    QMAKE_TARGET_BUNDLE_PREFIX = io.github.rrwick
+    QMAKE_INFO_PLIST = $$PWD/program/Info.plist
+    !macx-xcode:app_bundle {
+        # qmake's Makefile rule for Info.plist omits its input dependencies.
+        contents = $${TARGET}.app/Contents
+        !isEmpty(DESTDIR): contents = $$clean_path($$DESTDIR/$$contents)
+        plist.target = $$contents/Info.plist
+        plist.depends = $$QMAKE_INFO_PLIST $$_PRO_FILE_
+        QMAKE_EXTRA_TARGETS += plist
+    }
     !versionAtLeast(QMAKE_XCODE_VERSION, 26.0) {
         ICON = images/application.icns
     } else:macx-xcode {
@@ -281,8 +291,6 @@ macx {
     } else:app_bundle {
         # qmake's Makefile generator passes unquoted icon paths to actool and
         # doesn't merge the icon keys into Info.plist.
-        contents = $${TARGET}.app/Contents
-        !isEmpty(DESTDIR): contents = $$clean_path($$DESTDIR/$$contents)
         icon.target = $$contents/Resources/Assets.car
         icon.depends = $$contents/Info.plist $$files($$PWD/images/Bandage.icon/*, true)
         icon.commands = $(MKDIR) $$shell_quote($$contents/Resources) && \

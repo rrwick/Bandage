@@ -63,6 +63,12 @@ private:
     BlastSearchDialog * m_blastSearchDialog;
     bool m_alreadyShown;
 
+#ifdef Q_OS_MACOS
+    bool eventFilter(QObject * object, QEvent * event) override;
+    void openPendingFile();
+    QString m_pendingFile;
+#endif
+
     void cleanUp();
     void displayGraphDetails();
     void clearGraphDetails();
