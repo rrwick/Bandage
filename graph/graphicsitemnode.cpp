@@ -431,9 +431,24 @@ QPainterPath GraphicsItemNode::buildShape() const
     }
 
     QPainterPath path;
-    path.moveTo(m_linePoints[0]);
-    for (size_t i = 1; i < m_linePoints.size(); ++i)
+    path.moveTo(getFirst());
+    for (size_t i = 1; i + 1 < m_linePoints.size(); ++i)
+    {
+        // Tiny turns can make Qt lose the stroke when subtracting the
+        // arrowhead or simplifying the selection outline. Skip these joins
+        // only in the stroke input. Keep straight runs and reversals intact.
+        const QPointF incoming = m_linePoints[i] - path.currentPosition();
+        const QPointF outgoing = m_linePoints[i + 1] - m_linePoints[i];
+        const double cross = std::abs(incoming.x() * outgoing.y() - incoming.y() * outgoing.x());
+        const double dot = QPointF::dotProduct(incoming, outgoing);
+        // For a forward turn, cross / dot is the tangent of the angle.
+        constexpr double turnTolerance = 2e-5; // About 0.001 degrees
+        if (cross > 0.0 && cross < turnTolerance * dot)
+            continue;
         path.lineTo(m_linePoints[i]);
+    }
+    const QPointF lastSegmentStart = path.currentPosition();
+    path.lineTo(getLast());
 
     //Create a path that outlines the main node shape.
     QPainterPathStroker stroker;
@@ -450,16 +465,16 @@ QPainterPath GraphicsItemNode::buildShape() const
     //NOTE: THIS APPROACH CAN LEAD TO WEIRD EFFECTS WHEN THE NODE'S
     //POINTY END OVERLAPS WITH ANOTHER PART OF THE NODE.  PERHAPS THERE
     //IS A BETTER WAY TO MAKE ARROWHEADS?
-    QLineF frontline = QLineF(getLast(), getSecondLast()).normalVector();
+    QLineF frontline = QLineF(getLast(), lastSegmentStart).normalVector();
     frontline.setLength(m_width / 2.0);
     QPointF frontVector = frontline.p2() - frontline.p1();
-    QLineF arrowheadLine(getLast(), getSecondLast());
+    QLineF arrowheadLine(getLast(), lastSegmentStart);
     arrowheadLine.setLength(1.42 * (m_width / 2.0));
     arrowheadLine.setAngle(arrowheadLine.angle() + 45.0);
     QPointF arrow1 = arrowheadLine.p2();
     arrowheadLine.setAngle(arrowheadLine.angle() - 90.0);
     QPointF arrow2 = arrowheadLine.p2();
-    QLineF lastSegmentLine(getSecondLast(), getLast());
+    QLineF lastSegmentLine(lastSegmentStart, getLast());
     lastSegmentLine.setLength(0.01);
     QPointF additionalForwardBit = lastSegmentLine.p2() - lastSegmentLine.p1();
     QPainterPath subtractionPath;

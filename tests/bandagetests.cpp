@@ -130,6 +130,8 @@ private slots:
     void untwistSplit();
     void nodeShapeAfterEdits_data();
     void nodeShapeAfterEdits();
+    void nearlyStraightNodeShape();
+    void duplicateNodePicking();
     void nodeNameLabels_data();
     void nodeNameLabels();
     void nodeNameRendering();
@@ -2367,6 +2369,53 @@ void BandageTests::nodeShapeAfterEdits()
     QCOMPARE(item->boundingRect(), expected.boundingRect());
     QCOMPARE(scene.items(QPointF(3, 34)).contains(item), !doubleMode);
     QVERIFY(!scene.items(QPointF(10, 30)).contains(item));
+}
+
+void BandageTests::nearlyStraightNodeShape()
+{
+    createGlobals();
+    g_settings->averageNodeWidth = 5.0;
+    DeBruijnNode node("1+", 1.0, "ACGT");
+    const std::vector<QPointF> points{{10, 25}, {30, 25 + 1e-8}, {50, 25}};
+    for (bool arrow : {true, false})
+    {
+        g_settings->doubleMode = arrow;
+        GraphicsItemNode item(&node, points);
+        const auto shape = item.shape();
+        QVERIFY(shape.contains(QPointF(30, 25)));
+        QVERIFY(shape.simplified().contains(QPointF(30, 25))); // Selection outline
+        QVERIFY(shape.contains(QPointF(49, 25)));
+        QCOMPARE(shape.contains(QPointF(49, 27)), !arrow);
+    }
+}
+
+void BandageTests::duplicateNodePicking()
+{
+    createGlobals();
+    QTemporaryFile graph(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(graph.open());
+    graph.write("S\t1\tACGT\nS\t2\tTGCA\nS\t3\tGAAC\nS\t4\tGCGC\n"
+                "L\t1\t+\t2\t+\t0M\nL\t2\t+\t3\t+\t0M\nL\t3\t+\t4\t+\t0M\n");
+    graph.close();
+    QVERIFY(g_assemblyGraph->loadGraphFromFile(graph.fileName()));
+    g_settings->doubleMode = true;
+    g_assemblyGraph->buildOgdfGraphFromNodesAndEdges({}, 0);
+    g_assemblyGraph->layoutGraph();
+    MyGraphicsScene scene;
+    g_assemblyGraph->addGraphicsItemsToScene(&scene);
+    const auto & nodes = g_assemblyGraph->m_deBruijnGraphNodes;
+    QVERIFY(g_assemblyGraph->mergeNodes({nodes.value("1+"), nodes.value("2+")}, &scene, true));
+    g_assemblyGraph->duplicateNodePair(nodes.value("3+"), &scene);
+
+    // The copies overlap. Each must be pickable along its own shaft.
+    for (auto name : {"3+", "3-", "3_copy+", "3_copy-"})
+    {
+        QVERIFY(nodes.value(name));
+        auto * item = nodes.value(name)->getGraphicsItemNode();
+        QVERIFY(item);
+        for (double fraction : {0.1, 0.5, 0.9})
+            QVERIFY2(scene.items(item->findLocationOnPath(fraction)).contains(item), name);
+    }
 }
 
 void BandageTests::nodeNameLabels_data()
