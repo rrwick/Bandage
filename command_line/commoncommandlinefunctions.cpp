@@ -73,7 +73,7 @@ void getSettingsUsage(QStringList * text)
     *text << "--outcol <col>      Colour for node outlines " + getDefaultColour(g_settings->outlineColour);
     *text << "--outline <float>   Node outline thickness " + getRangeAndDefault(g_settings->outlineThickness);
     *text << "--selcol <col>      Colour for selections " + getDefaultColour(g_settings->selectionColour);
-    *text << "--noaa              Disable antialiasing (default: antialiasing on)";
+    *text << "--noaa              Disable antialiasing in the graph view and PNG/JPEG output. SVG viewers control their own smoothing.";
     *text << "--singlearr         Show node arrowheads in single mode (default: nodes are only displayed with arrowheads in double mode)";
     *text << "";
     *text << "Text appearance";
@@ -81,7 +81,7 @@ void getSettingsUsage(QStringList * text)
     *text << "--textcol <col>     Colour for label text " + getDefaultColour(g_settings->textColour);
     *text << "--toutcol <col>     Colour for text outline " + getDefaultColour(g_settings->textOutlineColour);
     *text << "--toutline <float>  Surround text with an outline with this thickness " + getRangeAndDefault(g_settings->textOutlineThickness);
-    *text << "--centre            Node labels appear at the centre of the node (default: off, node labels appear over visible parts of nodes)";
+    *text << "--centre            Centre labels on whole nodes in the GUI (default: visible parts only). Bandage image always centres labels.";
     *text << "";
     *text << "Node width";
     *text << dashes;
@@ -418,9 +418,11 @@ void parseSettings(QStringList arguments)
 
     if (isOptionPresent("--nodelen", &arguments))
     {
-        g_settings->manualNodeLengthPerMegabase = getIntOption("--nodelen", &arguments);
+        g_settings->manualNodeLengthPerMegabase = getFloatOption("--nodelen", &arguments);
         g_settings->nodeLengthMode = MANUAL_NODE_LENGTH;
     }
+    if (isOptionPresent("--minnodlen", &arguments))
+        g_settings->minimumNodeLength = getFloatOption("--minnodlen", &arguments);
     if (isOptionPresent("--edgelen", &arguments))
         g_settings->edgeLength = getFloatOption("--edgelen", &arguments);
     if (isOptionPresent("--doubsep", &arguments))

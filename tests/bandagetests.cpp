@@ -151,6 +151,7 @@ private slots:
     void blastPathsDialogAfterRename();
     void blastSearchFilters();
     void graphScope();
+    void commandLineAntialiasing();
     void commandLineSettings();
     void sciNotComparisons();
     void graphEdits();
@@ -3138,6 +3139,18 @@ void BandageTests::graphScope()
     QCOMPARE(drawnNodes, 9);
 }
 
+void BandageTests::commandLineAntialiasing()
+{
+    // As at startup, the view exists before command-line settings are parsed.
+    createGlobals();
+    QVERIFY(g_graphicsView->renderHints().testFlag(QPainter::Antialiasing));
+    parseSettings({"--noaa"});
+    MainWindow window;
+    auto releaseView = qScopeGuard([]() {g_graphicsView->setParent(nullptr);});
+    QVERIFY(!g_graphicsView->renderHints().testFlag(QPainter::Antialiasing));
+    QVERIFY(!g_graphicsView->renderHints().testFlag(QPainter::TextAntialiasing));
+}
+
 void BandageTests::commandLineSettings()
 {
     createGlobals();
@@ -3192,10 +3205,15 @@ void BandageTests::commandLineSettings()
     QCOMPARE(g_settings->doubleModeNodeSeparation.val, 3.5);
 
     QCOMPARE(g_settings->nodeLengthMode, AUTO_NODE_LENGTH);
-    commandLineSettings = QString("--nodelen 10000").split(" ");
+    parseSettings({"--minnodlen", "12.5"});
+    QCOMPARE(g_settings->minimumNodeLength.val, 12.5);
+    QCOMPARE(g_settings->nodeLengthMode, AUTO_NODE_LENGTH);
+    commandLineSettings = QString("--nodelen 10000.5").split(" ");
     parseSettings(commandLineSettings);
     QCOMPARE(g_settings->nodeLengthMode, MANUAL_NODE_LENGTH);
-    QCOMPARE(g_settings->manualNodeLengthPerMegabase.val, 10000.0);
+    QCOMPARE(g_settings->manualNodeLengthPerMegabase.val, 10000.5);
+    parseSettings({"--nodelen", "9e5"});
+    QCOMPARE(g_settings->manualNodeLengthPerMegabase.val, 900000.0);
 
     commandLineSettings = QString("--iter 1").split(" ");
     parseSettings(commandLineSettings);

@@ -118,6 +118,17 @@ else
     result fail "--doubsep did not increase strand separation"
 fi
 
+# Only antialiasing adds intermediate colours to a black arrow on white.
+arrow=(--width 500 --nodelen 1000000 --singlearr --colour uniform --unicolpos black --outline 0)
+check 0 "" "" image strands.gfa smooth.png "${arrow[@]}"
+check 0 "" "" image strands.gfa sharp.png "${arrow[@]}" --noaa
+if [[ $("${identify_image[@]}" -format '%k' smooth.png) -gt 2 &&
+      $("${identify_image[@]}" -format '%k' sharp.png) == 2 ]]; then
+    result pass "--noaa disables antialiasing in PNG exports"
+else
+    result fail "unexpected colours with and without --noaa"
+fi
+
 check 0 "" "" image test.fastg transparent.png --transparent
 if [[ $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' default.png) == 1 &&
       $("${identify_image[@]}" -format '%[fx:p{0,0}.a]' transparent.png) == 0 ]]; then
@@ -171,6 +182,17 @@ if grep -qi '#123abc' colours.svg; then
     result pass "SVG uses the imported node colour"
 else
     result fail "SVG missing the imported node colour"
+fi
+
+# The second node is beyond the default viewport. Whole-graph exports
+# must label both nodes even without an explicit --centre.
+printf 'S\tA\t*\tLN:i:1000\nS\tB\t*\tLN:i:1000\nL\tA\t+\tB\t+\t0M\n' > labels.gfa
+printf 'Node,Colour\nA,#345678\nB,#67890a\n' > labels.csv
+check 0 "" "*" image labels.gfa labels.svg --nodelen 1000000 --width 2000 --colors labels.csv --names --textcol '#123abc'
+if [[ $(grep -ic 'fill="#123abc"' labels.svg) == 2 ]]; then
+    result pass "SVG includes both node labels"
+else
+    result fail "SVG missing node labels outside the viewport"
 fi
 
 # Check tab separators and column order as well as values. Reload a reduced graph.

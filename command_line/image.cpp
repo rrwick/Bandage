@@ -23,6 +23,7 @@
 #include "../ui/mygraphicsview.h"
 #include "../graph/assemblygraph.h"
 #include <QFontMetrics>
+#include <QPainter>
 #include <vector>
 #include "../program/settings.h"
 #include "../program/imagewriter.h"
@@ -94,10 +95,9 @@ int bandageImage(QStringList arguments)
     g_settings->outlineThickness = 0.3;
 
     parseImageOptions(arguments, &width, &height);
+    const QString csvPath = getStringOption("--colors", &arguments);
 
-    //For Bandage image, it is necessary to position node labels at the
-    //centre of the node, not the visible centre(s).  This is because there
-    //is no viewport.
+    // Whole-graph exports have no viewport. Centre labels on each node.
     g_settings->positionTextNodeCentre = true;
 
     //The zoom level needs to be set so rainbow-style BLAST hits are rendered
@@ -127,7 +127,6 @@ int bandageImage(QStringList arguments)
     QString errormsg;
     QStringList columns;
     bool coloursLoaded = false;
-    QString csvPath = parseColorsOption(arguments);
     if (csvPath != "")
     {
         if(!g_assemblyGraph->loadCSV(csvPath, &columns, &errormsg, &coloursLoaded))
@@ -182,7 +181,11 @@ int bandageImage(QStringList arguments)
 
     const QString saveError = writeGraphImage(imageSaveFilename, QSize(width, height),
                                               imageFileExtension == ".svg", transparent,
-                                              [&scene](QPainter * painter) { scene.render(painter); });
+                                              [&scene](QPainter * painter)
+    {
+        painter->setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing, g_settings->antialiasing);
+        scene.render(painter);
+    });
     if (!saveError.isEmpty())
     {
         err << "Bandage error: could not save image to " << imageSaveFilename << ": " << saveError << Qt::endl;
@@ -249,17 +252,4 @@ void parseImageOptions(QStringList arguments, int * width, int * height)
         *width = getIntOption("--width", &arguments);
 
     parseSettings(arguments);
-}
-
-//This function parses the command line options. It assumes that the options
-//have already been checked for correctness.
-QString parseColorsOption(QStringList arguments)
-{
-    QString path = "";
-    if (isOptionPresent("--colors", &arguments))
-        path = getStringOption("--colors", &arguments);
-
-    parseSettings(arguments);
-
-    return path;
 }

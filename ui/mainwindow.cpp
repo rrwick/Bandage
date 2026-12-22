@@ -2108,6 +2108,7 @@ void MainWindow::openBandageUrl()
 
 void MainWindow::setWidgetsFromSettings()
 {
+    g_graphicsView->setAntialiasing(g_settings->antialiasing);
     ui->singleNodesRadioButton->setChecked(!g_settings->doubleMode);
     ui->doubleNodesRadioButton->setChecked(g_settings->doubleMode);
 
