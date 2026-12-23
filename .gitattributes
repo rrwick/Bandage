@@ -1,1 +1,2 @@
+build_scripts/*.bat text eol=crlf
 tests/bandage_command_line_tests.sh text eol=lf

@@ -37,8 +37,8 @@ ImageMagick (`magick` or `convert`). It checks actual glyph shapes, including
 the failure case where Qt would otherwise render solid rectangles.
 
 On Windows, see the [build and test workflow](../.github/workflows/build-and-test.yml)
-for the MSVC build commands. Run the CLI script with Git Bash and pass it the
-path to `Bandage.exe`.
+and [MSVC build script](../build_scripts/bandage_build_windows.bat).
+Run the CLI script with Git Bash and pass it the path to `Bandage.exe`.
 
 Pass a test method name such as `loadFastg` to BandageTests to run just that
 case. Keep the source fixtures in place. Both suites use temporary directories
@@ -48,6 +48,31 @@ missing executable or ImageMagick.
 To check CSV and TSV import, pass `splitCsv`, `loadCsvData`, `loadCsvDataTrinity`,
 `loadCsvLabelsAndColours`, `csvColourCategories` and `csvImportFailure` to the
 Qt test executable.
+
+## Windows packaging
+
+Run [Windows packaging](../.github/workflows/windows-packaging.yml) manually in
+GitHub Actions. Select the revision to build. Wait for **both** jobs to pass.
+The first builds Bandage and BandageTests with MSVC x64 and Qt 6.12.1, checks
+the DLL dependencies and runs the Qt suite offscreen. The second tests the
+ZIP on a fresh Windows runner without installing Qt.
+
+Download the run's artifacts with `gh run download RUN_ID` in a fresh folder.
+
+- In `windows-x86_64/`, run `shasum -a 256 -c SHA256SUMS` on the Mac. Check
+  the revision and tool versions in `build-info.txt`. Keep the versioned ZIP
+  intact for manual publication. It is available even if the second job fails.
+- In `windows-checks/`, compare the plain and labelled PNG, JPEG and SVG
+  exports. Look for B8go, 800 bp and 12.5x without boxes or clipping.
+  Check the `loaded library` lines in `plain-jpg.log` and `labels-jpg.log`
+  for the extracted minimal and Windows plugins respectively, and JPEG in
+  both. `modules.txt` lists the DLLs loaded by the GUI.
+
+The package checks use Bandage's default platform selection. Forcing
+`QT_QPA_PLATFORM=offscreen` would bypass both platforms. The smoke test
+opens a graph with `load node.gfa --draw --names`, checks the window title
+and closes the window. Check the actual drawing on a Windows desktop.
+The full CLI suite runs after the isolated checks, with BLAST+ on PATH.
 
 ## Linux packaging check
 

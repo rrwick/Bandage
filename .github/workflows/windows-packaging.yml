@@ -1,0 +1,77 @@
+name: Windows packaging
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.12.1'
+          arch: win64_msvc2022_64
+          # Same Windows repository fix as build-and-test.yml (aqtinstall#1000).
+          aqtsource: git+https://github.com/miurahr/aqtinstall.git@8c3695d4a4e1ceabf6a74dc6c79681656dc6b74b
+
+      - name: Build and package Bandage
+        shell: cmd
+        run: call build_scripts\bandage_build_windows.bat package
+
+      - name: Install BLAST+ for Qt tests
+        run: ./build_scripts/install_windows_blast.ps1
+
+      - name: Run Qt tests with the development kit
+        shell: bash
+        run: |
+          QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR="$WINDIR/Fonts" QT_FORCE_STDERR_LOGGING=1 \
+            build/BandageTests/release/BandageTests.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x86_64
+          path: build/dist/
+          if-no-files-found: error
+          compression-level: 0
+
+  check:
+    needs: package
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-x86_64
+          path: build/dist
+
+      - name: Check the extracted ZIP without installing Qt or BLAST+
+        run: ./build_scripts/check_windows_package.ps1
+
+      - name: Install BLAST+ for command-line tests
+        run: ./build_scripts/install_windows_blast.ps1
+
+      - name: Run the CLI suite against the extracted executable
+        shell: bash
+        run: |
+          unset QT_QPA_PLATFORM QT_QPA_FONTDIR QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH
+          blastn -version
+          bash tests/bandage_command_line_tests.sh "build/Unpacked ZIP/Bandage/Bandage.exe"
+
+      - name: Keep plugin logs and sample exports even on failure
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-checks
+          path: build/results/

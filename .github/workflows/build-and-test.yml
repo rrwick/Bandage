@@ -56,12 +56,7 @@ jobs:
       - name: Install Windows BLAST+
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          $archive = "ncbi-blast-2.16.0+-x64-win64.tar.gz"
-          $url = "https://ftp.ncbi.nlm.nih.gov/blast/executables/blast+/2.16.0/$archive"
-          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP/$archive"
-          tar -xzf "$env:RUNNER_TEMP/$archive" -C $env:RUNNER_TEMP
-          "$env:RUNNER_TEMP\ncbi-blast-2.16.0+\bin" >> $env:GITHUB_PATH
+        run: ./build_scripts/install_windows_blast.ps1
 
       - uses: jurplel/install-qt-action@v4
         if: matrix.qt != 'system'
@@ -86,16 +81,7 @@ jobs:
       - name: Build on Windows
         if: runner.os == 'Windows'
         shell: cmd
-        run: |
-          call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
-          qmake -v || exit /b 1
-          for %%T in (Bandage BandageTests) do (
-            mkdir build\%%T
-            pushd build\%%T
-            qmake ..\..\%%T.pro CONFIG+=release || exit /b 1
-            nmake /NOLOGO release || exit /b 1
-            popd
-          )
+        run: call build_scripts\bandage_build_windows.bat
 
       - name: Run Qt tests and command-line checks
         shell: bash
