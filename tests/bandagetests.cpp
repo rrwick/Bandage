@@ -61,6 +61,7 @@
 #include "../program/memory.h"
 #include "../graph/debruijnnode.h"
 #include "../graph/debruijnedge.h"
+#include "../graph/graphicsitemedge.h"
 #include "../graph/graphicsitemnode.h"
 #include "../graph/ogdfnode.h"
 #include "../program/globals.h"
@@ -161,6 +162,9 @@ private slots:
     void saveGfaWithoutSequence_data();
     void saveGfaWithoutSequence();
     void mergeNodesOnGfa();
+    void mergeHairpins_data();
+    void mergeHairpins();
+    void hairpinBlocksMerge();
     void changeNodeNames();
     void changeNodeDepths();
     void blastQueryPaths();
@@ -3787,6 +3791,110 @@ void BandageTests::mergeNodesOnGfa()
 }
 
 
+
+void BandageTests::mergeHairpins_data()
+{
+    QTest::addColumn<QByteArray>("gfa");
+    QTest::addColumn<bool>("doubleMode");
+    QTest::addColumn<bool>("mergeAll");
+    // A negative overlap means there is no hairpin at that end.
+    QTest::addColumn<int>("startOverlap");
+    QTest::addColumn<int>("endOverlap");
+
+    const QByteArray chain = "S\t1\tACTAGCTACC\nS\t2\tGTGATCGACT\nL\t1\t+\t2\t+\t0M\n";
+    const QByteArray end = chain + "L\t2\t+\t2\t-\t0M\n";
+    QTest::newRow("end") << end << false << false << -1 << 0;
+    QTest::newRow("end double") << end << true << true << -1 << 0;
+    QTest::newRow("start") << chain + "L\t1\t-\t1\t+\t0M\n" << false << true << 0 << -1;
+
+    // The path traverses node 2 backwards, so its start becomes the merged end.
+    const QByteArray both = "S\t1\tATGGA\nS\t2\tACGTA\nL\t1\t+\t2\t-\t0M\n"
+                            "L\t1\t-\t1\t+\t2M\nL\t2\t-\t2\t+\t4M\n";
+    QTest::newRow("both reversed") << both << true << false << 2 << 4;
+}
+
+void BandageTests::mergeHairpins()
+{
+    QFETCH(QByteArray, gfa);
+    QFETCH(bool, doubleMode);
+    QFETCH(bool, mergeAll);
+    QFETCH(int, startOverlap);
+    QFETCH(int, endOverlap);
+    createGlobals();
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile input(dir.filePath("input.gfa"));
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write(gfa), gfa.size());
+    input.close();
+
+    auto & graph = *g_assemblyGraph;
+    const auto & nodes = graph.m_deBruijnGraphNodes;
+    QVERIFY(graph.loadGraphFromFile(input.fileName()));
+    g_settings->doubleMode = doubleMode;
+    graph.buildOgdfGraphFromNodesAndEdges({}, 0);
+    graph.layoutGraph();
+    MyGraphicsScene scene;
+    graph.addGraphicsItemsToScene(&scene);
+    if (mergeAll)
+        QCOMPARE(graph.mergeAllPossible(&scene), 1);
+    else
+        QVERIFY(graph.mergeNodes({nodes.value("1+"), nodes.value("2+")}, &scene, true));
+
+    const int hairpins = (startOverlap >= 0) + (endOverlap >= 0);
+    QCOMPARE(graph.m_deBruijnGraphEdges.size(), hairpins);
+    QCOMPARE(scene.items().size(), hairpins + (doubleMode ? 2 : 1));
+    for (auto * edge : graph.m_deBruijnGraphEdges)
+    {
+        auto * item = edge->getGraphicsItemEdge();
+        QVERIFY(item && item->scene() == &scene);
+        QVERIFY(!item->path().isEmpty());
+        // The path must already match the final strand positions before any drag.
+        QCOMPARE(item->path(), GraphicsItemEdge(edge).path());
+    }
+
+    const QString output = dir.filePath("merged.gfa");
+    QCOMPARE(graph.saveGraphToGfa(output), QString());
+    scene.clear();
+    graph.cleanUp();
+    QVERIFY(graph.loadGraphFromFile(output));
+    QCOMPARE(nodes.size(), 2);
+    QCOMPARE(graph.m_deBruijnGraphEdges.size(), hairpins);
+    for (bool start : {true, false})
+    {
+        auto * edge = start ? getEdgeFromNodeNames("1_2-", "1_2+")
+                            : getEdgeFromNodeNames("1_2+", "1_2-");
+        const int overlap = start ? startOverlap : endOverlap;
+        QCOMPARE(edge != nullptr, overlap >= 0);
+        if (edge)
+        {
+            QVERIFY(edge->isOwnReverseComplement());
+            QCOMPARE(edge->getOverlap(), overlap);
+            QCOMPARE(edge->getOverlapType(), EXACT_OVERLAP);
+        }
+    }
+}
+
+void BandageTests::hairpinBlocksMerge()
+{
+    createGlobals();
+    QTemporaryFile input(QDir::tempPath() + "/XXXXXX.gfa");
+    QVERIFY(input.open());
+    input.write("S\t1\tACTAGCTACC\nS\t2\tGTGATCGACT\n"
+                "L\t2\t+\t2\t-\t0M\nL\t2\t+\t1\t+\t0M\n");
+    input.close();
+    auto & graph = *g_assemblyGraph;
+    QVERIFY(graph.loadGraphFromFile(input.fileName()));
+    const auto & nodes = graph.m_deBruijnGraphNodes;
+    // The hairpin and the link to 1 leave the same end of 2.
+    QVERIFY(!graph.mergeNodes({nodes.value("1+"), nodes.value("2+")}, nullptr, true));
+    QCOMPARE(graph.mergeAllPossible(), 0);
+    QCOMPARE(nodes.size(), 4);
+    QCOMPARE(graph.m_deBruijnGraphEdges.size(), 3);
+    QVERIFY(getEdgeFromNodeNames("2+", "2-"));
+    QVERIFY(getEdgeFromNodeNames("2+", "1+"));
+    QVERIFY(getEdgeFromNodeNames("1-", "2-"));
+}
 
 void BandageTests::changeNodeNames()
 {

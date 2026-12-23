@@ -2916,20 +2916,18 @@ bool AssemblyGraph::mergeNodes(QList<DeBruijnNode *> nodes, MyGraphicsScene * sc
     m_deBruijnGraphNodes.insert(newPosNodeName, newPosNode);
     m_deBruijnGraphNodes.insert(newNegNodeName, newNegNode);
 
-    std::vector<DeBruijnEdge *> leavingEdges = orderedList.back()->getLeavingEdges();
-    for (size_t i = 0; i < leavingEdges.size(); ++i)
+    // Both ends of a hairpin move to the merged node. Leaving either end
+    // attached to an original strand would delete the link with that strand.
+    for (auto * edge : orderedList.back()->getLeavingEdges())
     {
-        DeBruijnEdge * leavingEdge = leavingEdges[i];
-        createDeBruijnEdge(newPosNodeName, leavingEdge->getEndingNode()->getName(), leavingEdge->getOverlap(),
-                           leavingEdge->getOverlapType());
+        const QString end = edge->isOwnReverseComplement() ? newNegNodeName : edge->getEndingNode()->getName();
+        createDeBruijnEdge(newPosNodeName, end, edge->getOverlap(), edge->getOverlapType());
     }
 
-    std::vector<DeBruijnEdge *> enteringEdges = orderedList.front()->getEnteringEdges();
-    for (size_t i = 0; i < enteringEdges.size(); ++i)
+    for (auto * edge : orderedList.front()->getEnteringEdges())
     {
-        DeBruijnEdge * enteringEdge = enteringEdges[i];
-        createDeBruijnEdge(enteringEdge->getStartingNode()->getName(), newPosNodeName, enteringEdge->getOverlap(),
-                           enteringEdge->getOverlapType());
+        const QString start = edge->isOwnReverseComplement() ? newNegNodeName : edge->getStartingNode()->getName();
+        createDeBruijnEdge(start, newPosNodeName, edge->getOverlap(), edge->getOverlapType());
     }
 
     if (recalulateDepth)
@@ -3089,6 +3087,12 @@ bool AssemblyGraph::mergeGraphicsNodes2(QList<DeBruijnNode *> * originalNodes,
         for (size_t i = 0; i < newEdges->size(); ++i)
         {
             DeBruijnEdge * newEdge = (*newEdges)[i];
+            // Both strands list the same hairpin. In double mode draw it
+            // only when the second strand has its graphics item.
+            if (g_settings->doubleMode && newEdge->isOwnReverseComplement() &&
+                    !newNode->getReverseComplement()->hasGraphicsItem())
+                continue;
+
             GraphicsItemEdge * graphicsItemEdge = new GraphicsItemEdge(newEdge);
             graphicsItemEdge->setZValue(-1.0);
             newEdge->setGraphicsItemEdge(graphicsItemEdge);
