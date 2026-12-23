@@ -20,6 +20,7 @@
 #include "../graph/assemblygraph.h"
 #include <QFileInfo>
 #include <QRegularExpression>
+#include <QSet>
 #include "../program/memory.h"
 #include <limits>
 
@@ -219,26 +220,68 @@ void getGraphScopeOptions(QStringList * text)
 }
 
 
+// Validation checks options in a fixed order, but parsing uses the original
+// argument list. Mark checked arguments with null strings so that removing
+// an intervening option cannot bring a later value next to the wrong option.
+static void markOptionChecked(QStringList * arguments, int optionIndex)
+{
+    (*arguments)[optionIndex].clear();
+    (*arguments)[optionIndex + 1].clear();
+}
+
+
+// Check free-form values last. Other recognised options have already been
+// marked, so names like "--abc" remain valid unless they are options too.
+static QString checkTextOptions(QStringList * arguments, const QMap<QString, QString> &options,
+                                const QStringList &original)
+{
+    QSet<QString> checked;
+    for (int i = 0; i < arguments->size(); ++i)
+    {
+        if (arguments->at(i).isNull() && original.at(i).startsWith("--"))
+            checked.insert(original.at(i));
+    }
+
+    for (int i = 0; i < arguments->size(); ++i)
+    {
+        const QString option = arguments->at(i);
+        if (!options.contains(option) || checked.contains(option))
+            continue;
+
+        const QString value = arguments->value(i + 1);
+        if (value.isEmpty() || options.contains(value) || checked.contains(value))
+            return option + " must be followed by " + options.value(option);
+
+        if (option == "--query" && !checkIfFileExists(value))
+            return option + " must be followed by a valid filename. Could not find " + value;
+
+        checked.insert(option);
+        markOptionChecked(arguments, i);
+    }
+    return "";
+}
+
+
 //This function checks the values of the Bandage settings.
 //If everything is fine, it removes the good arguments/values and returns
 //a null string.  If there's a problem, it returns an error message.
-QString checkForInvalidOrExcessSettings(QStringList * arguments)
+QString checkForInvalidOrExcessSettings(QStringList * arguments, QStringList argumentsCopy,
+                                        QMap<QString, QString> textOptions)
 {
-    QStringList argumentsCopy = *arguments;
+    // Commands with their own options save the original list before checking them.
+    if (argumentsCopy.isEmpty())
+        argumentsCopy = *arguments;
 
     QStringList validScopeOptions;
     validScopeOptions << "entire" << "aroundnodes" << "aroundblast" << "depthrange";
     QString error;
 
     error = checkOptionForString("--scope", arguments, validScopeOptions); if (error.length() > 0) return error;
-    error = checkOptionForString("--nodes", arguments, QStringList(), "a list of node names"); if (error.length() > 0) return error;
     checkOptionWithoutValue("--partial", arguments);
     error = checkOptionForInt("--distance", arguments, g_settings->nodeDistance, false); if (error.length() > 0) return error;
     error = checkOptionForFloat("--mindepth", arguments, g_settings->minDepthRange, false); if (error.length() > 0) return error;
     error = checkOptionForFloat("--maxdepth", arguments, g_settings->maxDepthRange, false); if (error.length() > 0) return error;
     if (isOptionPresent("--query", arguments) && g_memory->commandLineCommand == NO_COMMAND) return "A graph must be given (e.g. via Bandage load) to use the --query option";
-    error = checkOptionForFile("--query", arguments); if (error.length() > 0) return error;
-    error = checkOptionForString("--blastp", arguments, QStringList(), "blastn/tblastn parameters"); if (error.length() > 0) return error;
     checkOptionWithoutValue("--double", arguments);
     error = checkOptionForFloat("--nodelen", arguments, g_settings->manualNodeLengthPerMegabase, false); if (error.length() > 0) return error;
     error = checkOptionForFloat("--minnodlen", arguments, g_settings->minimumNodeLength, false); if (error.length() > 0) return error;
@@ -295,6 +338,12 @@ QString checkForInvalidOrExcessSettings(QStringList * arguments)
     error = checkOptionForFloat("--ifilter", arguments, g_settings->blastIdentityFilter, false); if (error.length() > 0) return error;
     error = checkOptionForSciNot("--evfilter", arguments, g_settings->blastEValueFilter, false); if (error.length() > 0) return error;
     error = checkOptionForFloat("--bsfilter", arguments, g_settings->blastBitScoreFilter, false); if (error.length() > 0) return error;
+
+    textOptions.insert("--nodes", "a list of node names");
+    textOptions.insert("--query", "a filename");
+    textOptions.insert("--blastp", "blastn/tblastn parameters");
+    error = checkTextOptions(arguments, textOptions, argumentsCopy);
+    if (!error.isEmpty()) return error;
 
     //Make sure that the min depth is less than or equal to the max read
     //depth.
@@ -360,7 +409,7 @@ QString checkForInvalidOrExcessSettings(QStringList * arguments)
     {
         QString optionString = getStringOption("--maxlendis", &argumentsCopy);
         if (optionString.toLower() == "off")
-            g_settings->maxLengthBaseDiscrepancy.on = false;
+            maxLengthBaseDiscrepancyOn = false;
         else
         {
             maxLengthBaseDiscrepancyOn = true;
@@ -371,22 +420,18 @@ QString checkForInvalidOrExcessSettings(QStringList * arguments)
             minLengthBaseDiscrepancy > maxLengthBaseDiscrepancy)
         return "the maximum BLAST query path length discrepancy must be greater than or equal to the minimum length discrepancy.";
 
-    bool blastScope = isOptionAndValuePresent("--scope", "aroundblast", &argumentsCopy);
-    bool queryFile = isOptionPresent("--query", &argumentsCopy);
-    if (blastScope && !queryFile)
+    const GraphScope scope = getGraphScopeOption("--scope", &argumentsCopy);
+    if (scope == AROUND_BLAST_HITS && !isOptionPresent("--query", &argumentsCopy))
         return "A BLAST query must be given with the --query option when the\naroundblast scope is used.";
 
-    bool nodesScope = isOptionAndValuePresent("--scope", "aroundnodes", &argumentsCopy);
-    bool nodesList = isOptionPresent("--nodes", &argumentsCopy);
-    if (nodesScope && !nodesList)
+    if (scope == AROUND_NODE && !isOptionPresent("--nodes", &argumentsCopy))
         return "A list of starting nodes must be given with the --nodes option\nwhen the aroundnodes scope is used.";
 
-    bool depthScope = isOptionAndValuePresent("--scope", "depthrange", &argumentsCopy);
-    bool minDepthPresent = isOptionPresent("--mindepth", &argumentsCopy);
-    bool maxDepthPresent = isOptionPresent("--maxdepth", &argumentsCopy);
-    if (depthScope && !(minDepthPresent && maxDepthPresent))
-        return "A depth range must be given with the --mindepth and\n--maxdepth options when the aroundnodes scope is used.";
+    if (scope == DEPTH_RANGE && (!isOptionPresent("--mindepth", &argumentsCopy) ||
+                                 !isOptionPresent("--maxdepth", &argumentsCopy)))
+        return "A depth range must be given with the --mindepth and\n--maxdepth options when the depthrange scope is used.";
 
+    arguments->removeIf([](const QString &arg) { return arg.isNull(); });
     return checkForExcessArguments(*arguments);
 }
 
@@ -666,11 +711,6 @@ bool checkForVersion(QStringList arguments)
 
 
 
-//This function checks the value for an integer-accepting command line option.
-//If offOkay is true, then it will also accept "off" as a valid argument.
-//Returns empty string if everything is okay and an error message if there's a
-//problem.  If everything is okay, it also removes the option and its value from
-//arguments.
 QString checkOptionForInt(QString option, QStringList * arguments, IntSetting setting, bool offOkay)
 {
     int optionIndex = arguments->indexOf(option);
@@ -682,7 +722,7 @@ QString checkOptionForInt(QString option, QStringList * arguments, IntSetting se
     int integerIndex = optionIndex + 1;
 
     //If nothing follows the option, that's a problem.
-    if (integerIndex >= arguments->size())
+    if (arguments->value(integerIndex).isNull())
         return option + " must be followed by an integer";
 
     //If the thing following the option isn't an integer, that's a problem.
@@ -703,20 +743,11 @@ QString checkOptionForInt(QString option, QStringList * arguments, IntSetting se
                     " (inclusive)";
     }
 
-    //If the code got here, the option and its integer are okay.
-    //Remove them from the arguments.
-    arguments->removeAt(integerIndex);
-    arguments->removeAt(optionIndex);
-
+    markOptionChecked(arguments, optionIndex);
     return "";
 }
 
 
-//This function checks the value for a float-accepting command line option.
-//If offOkay is true, then it will also accept "off" as a valid argument.
-//Returns empty string if everything is okay and an error message if there's a
-//problem.  If everything is okay, it also removes the option and its value from
-//arguments.
 QString checkOptionForFloat(QString option, QStringList * arguments, FloatSetting setting, bool offOkay)
 {
     int optionIndex = arguments->indexOf(option);
@@ -728,12 +759,13 @@ QString checkOptionForFloat(QString option, QStringList * arguments, FloatSettin
     int floatIndex = optionIndex + 1;
 
     //If nothing follows the option, that's a problem.
-    if (floatIndex >= arguments->size())
+    if (arguments->value(floatIndex).isNull())
         return option + " must be followed by a number";
 
     //If the thing following the option isn't a number, that's a problem.
-    bool optionIsFloat;
-    double optionFloat = arguments->at(floatIndex).toDouble(&optionIsFloat);
+    bool ok;
+    const double optionFloat = arguments->at(floatIndex).toDouble(&ok);
+    const bool optionIsFloat = ok && qIsFinite(optionFloat);
     bool optionIsOff = arguments->at(floatIndex).toLower() == "off";
     if (offOkay && !(optionIsFloat || optionIsOff))
         return option + " must be followed by a number or \"off\"";
@@ -749,21 +781,11 @@ QString checkOptionForFloat(QString option, QStringList * arguments, FloatSettin
                     " (inclusive)";
     }
 
-    //If the code got here, the option and its number are okay.
-    //Remove them from the arguments.
-    arguments->removeAt(floatIndex);
-    arguments->removeAt(optionIndex);
-
+    markOptionChecked(arguments, optionIndex);
     return "";
 }
 
 
-//This function checks the value for a scientific notation-accepting command
-//line option.  If offOkay is true, then it will also accept "off" as a valid
-//argument.
-//Returns empty string if everything is okay and an error message if there's a
-//problem.  If everything is okay, it also removes the option and its value from
-//arguments.
 QString checkOptionForSciNot(QString option, QStringList * arguments,
                              SciNotSetting setting, bool offOkay)
 {
@@ -776,7 +798,7 @@ QString checkOptionForSciNot(QString option, QStringList * arguments,
     int sciNotIndex = optionIndex + 1;
 
     //If nothing follows the option, that's a problem.
-    if (sciNotIndex >= arguments->size())
+    if (arguments->value(sciNotIndex).isNull())
         return option + " must be followed by a number in scientific notation";
 
     //If the thing following the option isn't a number in scientific notation or
@@ -799,19 +821,12 @@ QString checkOptionForSciNot(QString option, QStringList * arguments,
                     " (inclusive)";
     }
 
-    //If the code got here, the option and its number are okay.
-    //Remove them from the arguments.
-    arguments->removeAt(sciNotIndex);
-    arguments->removeAt(optionIndex);
-
+    markOptionChecked(arguments, optionIndex);
     return "";
 }
 
 
-//Returns empty string if everything is okay and an error
-//message if there's a problem.  If everything is okay, it
-//also removes the option and its value from arguments.
-QString checkOptionForString(QString option, QStringList * arguments, QStringList validOptionsList, QString validDescription)
+QString checkOptionForString(QString option, QStringList * arguments, QStringList validOptionsList)
 {
     int optionIndex = arguments->indexOf(option);
 
@@ -830,26 +845,11 @@ QString checkOptionForString(QString option, QStringList * arguments, QStringLis
         else if (i < validOptionsList.size() - 2)
             validOptions += ", ";
     }
-    if (validOptions == "")
-        validOptions = validDescription;
 
-    //If nothing follows the option, that's a problem.
-    if (stringIndex >= arguments->size())
+    if (!validOptionsList.contains(arguments->value(stringIndex), Qt::CaseInsensitive))
         return option + " must be followed by " + validOptions;
 
-    //If the thing following the option isn't a valid choice, that's a problem.
-    if (validOptionsList.size() > 0)
-    {
-        QString value = arguments->at(stringIndex);
-        if (!validOptionsList.contains(value, Qt::CaseInsensitive))
-            return option + " must be followed by " + validOptions;
-    }
-
-    //If the code got here, the option and its string are okay.
-    //Remove them from the arguments.
-    arguments->removeAt(stringIndex);
-    arguments->removeAt(optionIndex);
-
+    markOptionChecked(arguments, optionIndex);
     return "";
 }
 
@@ -865,7 +865,7 @@ QString checkOptionForColour(QString option, QStringList * arguments)
     int colIndex = optionIndex + 1;
 
     //If nothing follows the option, that's a problem.
-    if (colIndex >= arguments->size())
+    if (arguments->value(colIndex).isNull())
         return option + " must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)";
 
     //If the thing following the option isn't a colour, that's a problem.
@@ -873,38 +873,7 @@ QString checkOptionForColour(QString option, QStringList * arguments)
     if (!colour.isValid())
         return option + " must be followed by a 6-digit hex colour (e.g. #FFB6C1), an 8-digit hex colour (e.g. #7FD2B48C) or a standard colour name (e.g. skyblue)";
 
-    //If the code got here, the option and its colour are okay.
-    //Remove them from the arguments.
-    arguments->removeAt(colIndex);
-    arguments->removeAt(optionIndex);
-
-    return "";
-}
-
-
-QString checkOptionForFile(QString option, QStringList * arguments)
-{
-    int optionIndex = arguments->indexOf(option);
-
-    //If the option isn't found, that's fine.
-    if (optionIndex == -1)
-        return "";
-
-    int fileIndex = optionIndex + 1;
-
-    //If nothing follows the option, that's a problem.
-    if (fileIndex >= arguments->size())
-        return option + " must be followed by a filename";
-
-    //If the thing that follows the option isn't a file that's a problem
-    if (!checkIfFileExists(arguments->at(fileIndex)))
-        return option + " must be followed by a valid filename. Could not find " + arguments->at(fileIndex);
-
-    //If the code got here, the option and its file are okay.
-    //Remove them from the arguments.
-    arguments->removeAt(fileIndex);
-    arguments->removeAt(optionIndex);
-
+    markOptionChecked(arguments, optionIndex);
     return "";
 }
 
@@ -916,18 +885,11 @@ bool checkIfFileExists(QString filename)
 }
 
 
-//This function simply removes an option from arguments if it is found.
 void checkOptionWithoutValue(QString option, QStringList * arguments)
 {
     int optionIndex = arguments->indexOf(option);
-
-    //If the option isn't found, that's fine.
-    if (optionIndex == -1)
-        return ;
-
-    //If the code got here, the option is okay.
-    //Remove it from the arguments.
-    arguments->removeAt(optionIndex);
+    if (optionIndex != -1)
+        (*arguments)[optionIndex].clear();
 }
 
 
@@ -957,9 +919,7 @@ QString checkTwoOptionsForFloats(QString option1, QString option2, QStringList *
             return option2 + " must be greater than or equal to " + option1;
     }
 
-    //Now remove the options from the arguments before finishing.
-    checkOptionForFloat(option1, arguments, setting1, false);
-    checkOptionForFloat(option2, arguments, setting2, false);
+    *arguments = argumentsCopy;
     return "";
 }
 
@@ -969,22 +929,6 @@ bool isOptionPresent(QString option, QStringList * arguments)
 {
     return (arguments->indexOf(option) > -1);
 }
-
-bool isOptionAndValuePresent(QString option, QString value, QStringList * arguments)
-{
-    int optionIndex = arguments->indexOf(option);
-    if (optionIndex == -1)
-        return false;
-
-    int valueIndex = optionIndex + 1;
-    if (valueIndex >= arguments->size())
-        return false;
-
-    QString optionValue = arguments->at(valueIndex);
-    return (optionValue == value);
-}
-
-
 
 int getIntOption(QString option, QStringList * arguments)
 {

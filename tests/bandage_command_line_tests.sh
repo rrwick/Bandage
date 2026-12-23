@@ -306,15 +306,39 @@ check 0 "*" "*" --help
 check 0 "*" "*" --helpall
 check_preserves_files 0 "*" "*" --version
 
+# An intervening option or flag must not make a later value look adjacent.
+expect_error "--width must be followed by an integer" image test.fastg invalid.png --width --height 200 300
+expect_error "--nodewidth must be followed by a number" image test.fastg invalid.png --nodewidth --nodelen 1000 20
+expect_error "--nodewidth must be followed by a number" image test.fastg invalid.png --nodewidth --width 500 20
+expect_error "--nodewidth must be followed by a number" image test.fastg invalid.png --nodewidth --double 20
+expect_error "--nodes must be followed by a list of node names" reduce test.fastg invalid --scope aroundnodes --nodes --double
+expect_error "--nodes must be followed by a list of node names" image test.fastg invalid.png --nodes --width 500 1
+expect_error "--colors must be followed by a CSV filename" image test.fastg invalid.png --colors --transparent
+expect_error "--blastp must be followed by blastn/tblastn parameters" reduce test.fastg invalid --blastp --double
+expect_error "--nodes must be followed by a list of node names" reduce test.fastg invalid --nodes --blastp
+expect_error "--nodes must be followed by a list of node names" reduce test.fastg invalid --double --nodes --double
+expect_error "--nodes must be followed by a list of node names" image test.fastg invalid.png --width 500 --nodes --width
+expect_error "Invalid options: --double, extra" reduce test.fastg invalid --double --nodes 1 --double extra
+
+# Negative numbers, BLAST arguments and dash-prefixed node names remain valid.
+check 0 "" "" reduce test.fastg valid --double --minlendis -10 --blastp '-word_size 12' --scope aroundnodes --nodes 1
+printf 'S\t--abc\tACGT\n' > dashed.gfa
+check 0 "" "" reduce dashed.gfa dashed-subset --scope aroundnodes --nodes --abc
+
 # Bandage incorrect settings tests
 expect_error "Invalid option: --abc" --abc
 expect_error "--scope must be followed by entire, aroundnodes, aroundblast or depthrange" --scope
 expect_error "--scope must be followed by entire, aroundnodes, aroundblast or depthrange" --scope abc
+expect_error "A list of starting nodes must be given with the --nodes option when the aroundnodes scope is used." reduce test.fastg subset --scope AroundNodes
+expect_error "A BLAST query must be given with the --query option when the aroundblast scope is used." reduce test.fastg subset --scope AROUNDBLAST
+expect_error "A depth range must be given with the --mindepth and --maxdepth options when the depthrange scope is used." reduce test.fastg subset --scope DepthRange --mindepth 1
+expect_error "A depth range must be given with the --mindepth and --maxdepth options when the depthrange scope is used." reduce test.fastg subset --scope depthrange --maxdepth 10
 expect_error "--nodes must be followed by a list of node names" --nodes
 expect_error "--distance must be followed by an integer" --distance
 expect_error "--distance must be followed by an integer" --distance abc
 expect_error "--mindepth must be followed by a number" --mindepth
 expect_error "--mindepth must be followed by a number" --mindepth abc
+expect_error "--mindepth must be followed by a number" reduce test.fastg subset --mindepth nan
 expect_error "--maxdepth must be followed by a number" --maxdepth
 expect_error "--nodelen must be followed by a number" --nodelen
 expect_error "--minnodlen must be followed by a number" --minnodlen
@@ -360,10 +384,12 @@ expect_error "--evfilter must be followed by a number in scientific notation" --
 expect_error "--evfilter must be followed by a number in scientific notation" --evfilter 1
 expect_error "--evfilter must be followed by a number in scientific notation" --evfilter 1.0
 expect_error "--evfilter must be followed by a number in scientific notation" --evfilter e1
+expect_error "--evfilter must be followed by a number in scientific notation" reduce test.fastg subset --evfilter nane-10
 expect_error "--bsfilter must be followed by a number" --bsfilter
 expect_error "--pathnodes must be followed by an integer" --pathnodes
 expect_error "--minpatcov must be followed by a number" --minpatcov
 expect_error "--minhitcov must be followed by a number" --minhitcov
+expect_error '--minhitcov must be followed by a number or "off"' reduce test.fastg subset --minhitcov inf
 expect_error "--minmeanid must be followed by a number" --minmeanid
 expect_error "--minpatlen must be followed by a number" --minpatlen
 expect_error "--maxpatlen must be followed by a number" --maxpatlen

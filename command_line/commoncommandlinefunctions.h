@@ -20,6 +20,7 @@
 #define COMMANDCOMMANDLINEFUNCTIONS_H
 
 #include "../program/globals.h"
+#include <QMap>
 #include <QString>
 #include <QStringList>
 #include <QColor>
@@ -39,10 +40,8 @@ QString checkOptionForInt(QString option, QStringList * arguments, IntSetting se
 QString checkOptionForFloat(QString option, QStringList * arguments, FloatSetting setting, bool offOkay);
 QString checkOptionForSciNot(QString option, QStringList * arguments, SciNotSetting setting, bool offOkay);
 QString checkOptionForString(QString option, QStringList * arguments,
-                             QStringList validOptionsList,
-                             QString validDescription = "");
+                             QStringList validOptionsList);
 QString checkOptionForColour(QString option, QStringList * arguments);
-QString checkOptionForFile(QString option, QStringList * arguments);
 bool checkIfFileExists(QString filename);
 void checkOptionWithoutValue(QString option, QStringList * arguments);
 QString checkTwoOptionsForFloats(QString option1, QString option2,
@@ -52,8 +51,6 @@ QString checkTwoOptionsForFloats(QString option1, QString option2,
                                  bool secondMustBeEqualOrLarger = false);
 
 bool isOptionPresent(QString option, QStringList * arguments);
-bool isOptionAndValuePresent(QString option, QString value,
-                             QStringList * arguments);
 
 int getIntOption(QString option, QStringList * arguments);
 double getFloatOption(QString option, QStringList * arguments);
@@ -63,7 +60,8 @@ NodeColourScheme getColourSchemeOption(QString option, QStringList * arguments);
 GraphScope getGraphScopeOption(QString option, QStringList * arguments);
 QString getStringOption(QString option, QStringList * arguments);
 
-QString checkForInvalidOrExcessSettings(QStringList * arguments);
+QString checkForInvalidOrExcessSettings(QStringList * arguments, QStringList argumentsCopy = {},
+                                        QMap<QString, QString> textOptions = {});
 QString checkForExcessArguments(QStringList arguments);
 
 void parseSettings(QStringList arguments);

@@ -153,6 +153,7 @@ private slots:
     void graphScope();
     void commandLineAntialiasing();
     void commandLineSettings();
+    void scientificNotationOptions();
     void sciNotComparisons();
     void graphEdits();
     void velvetToGfa();
@@ -3474,7 +3475,11 @@ void BandageTests::commandLineSettings()
     QCOMPARE(g_settings->maxLengthBaseDiscrepancy.val, 4321);
     QCOMPARE(g_settings->maxLengthBaseDiscrepancy.on, true);
 
-    commandLineSettings = QString("--maxlendis off").split(" ");
+    // Turning the maximum off allows a minimum above the previous maximum.
+    commandLineSettings = QString("--minlendis 4322 --maxlendis off").split(" ");
+    QStringList toValidate = commandLineSettings;
+    QCOMPARE(checkForInvalidOrExcessSettings(&toValidate), QString());
+    QVERIFY(g_settings->maxLengthBaseDiscrepancy.on);
     parseSettings(commandLineSettings);
     QCOMPARE(g_settings->maxLengthBaseDiscrepancy.on, false);
 
@@ -3490,8 +3495,23 @@ void BandageTests::commandLineSettings()
 }
 
 
+void BandageTests::scientificNotationOptions()
+{
+    createGlobals();
+    QStringList options{"--evfilter", "8.5E-14", "--maxevprod", "4E-500"};
+    QStringList toValidate = options;
+    QCOMPARE(checkForInvalidOrExcessSettings(&toValidate), QString());
+    parseSettings(options);
+    QCOMPARE(g_settings->blastEValueFilter.val, SciNot(8.5, -14));
+    QCOMPARE(g_settings->maxEValueProduct.val, SciNot(4.0, -500));
+}
+
+
 void BandageTests::sciNotComparisons()
 {
+    QVERIFY(!SciNot::isValidSciNotString("infe-10"));
+    QVERIFY(!SciNot::isValidSciNotString("-infe-10"));
+
     SciNot sn01(1.0, 10);
     SciNot sn02(10.0, 9);
     SciNot sn03(0.1, 11);

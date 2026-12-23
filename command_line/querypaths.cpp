@@ -293,13 +293,11 @@ void printQueryPathsUsage(QTextStream * out, bool all)
 
 QString checkForInvalidQueryPathsOptions(QStringList arguments)
 {
+    const QStringList original = arguments;
     checkOptionWithoutValue("--pathfasta", &arguments);
     checkOptionWithoutValue("--hitsfasta", &arguments);
 
-    QString error = checkForInvalidOrExcessSettings(&arguments);
-    if (error.length() > 0) return error;
-
-    return checkForInvalidOrExcessSettings(&arguments);
+    return checkForInvalidOrExcessSettings(&arguments, original);
 }
 
 

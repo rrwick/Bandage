@@ -225,17 +225,15 @@ void printImageUsage(QTextStream * out, bool all)
 
 QString checkForInvalidImageOptions(QStringList arguments)
 {
+    const QStringList original = arguments;
     QString error = checkOptionForInt("--height", &arguments, IntSetting(0, 1, 32767), false);
     if (error.length() > 0) return error;
 
     error = checkOptionForInt("--width", &arguments, IntSetting(0, 1, 32767), false);
     if (error.length() > 0) return error;
 
-    error = checkOptionForString("--colors", &arguments, QStringList(), "a path of csv file");
-    if (error.length() > 0) return error;
-
     checkOptionWithoutValue("--transparent", &arguments);
-    return checkForInvalidOrExcessSettings(&arguments);
+    return checkForInvalidOrExcessSettings(&arguments, original, {{"--colors", "a CSV filename"}});
 }
 
 

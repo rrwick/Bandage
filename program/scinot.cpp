@@ -36,7 +36,7 @@ SciNot::SciNot(double coefficient, int exponent) :
 SciNot::SciNot(QString sciNotString) :
     m_coefficient(0.0), m_exponent(0)
 {
-    QStringList parts = sciNotString.split('e');
+    QStringList parts = sciNotString.split('e', Qt::KeepEmptyParts, Qt::CaseInsensitive);
     if (parts.size() < 1)
         return;
     if (parts.size() < 2)
@@ -69,7 +69,7 @@ SciNot::SciNot(double num) :
 
 void SciNot::normalise()
 {
-    if (m_coefficient == 0.0)
+    if (m_coefficient == 0.0 || !qIsFinite(m_coefficient))
     {
         m_exponent = 0;
         return;
@@ -161,17 +161,17 @@ double SciNot::toDouble() const
 
 bool SciNot::isValidSciNotString(QString sciNotString)
 {
-    QStringList parts = sciNotString.split('e');
+    QStringList parts = sciNotString.split('e', Qt::KeepEmptyParts, Qt::CaseInsensitive);
     if (parts.size() != 2)
         return false;
 
     bool coefficientOk;
-    parts[0].toDouble(&coefficientOk);
+    const double coefficient = parts[0].toDouble(&coefficientOk);
 
     bool exponentOk;
     parts[1].toInt(&exponentOk);
 
-    return coefficientOk && exponentOk;
+    return coefficientOk && qIsFinite(coefficient) && exponentOk;
 }
 
 void SciNot::power(double p) {

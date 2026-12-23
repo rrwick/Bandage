@@ -94,12 +94,10 @@ void printLoadUsage(QTextStream * out, bool all)
 
 QString checkForInvalidLoadOptions(QStringList arguments)
 {
+    const QStringList original = arguments;
     checkOptionWithoutValue("--draw", &arguments);
 
-    QString error = checkForInvalidOrExcessSettings(&arguments);
-    if (error.length() > 0) return error;
-
-    return checkForInvalidOrExcessSettings(&arguments);
+    return checkForInvalidOrExcessSettings(&arguments, original);
 }
 
 
