@@ -195,6 +195,22 @@ else
     result fail "SVG missing node labels outside the viewport"
 fi
 
+# Info reports the entire graph. Reject settings that would silently be ignored.
+expect_error "Invalid options: --scope, aroundnodes, --nodes, 1, --distance, 0" info test.fastg --tsv --scope aroundnodes --nodes 1 --distance 0
+expect_error "Invalid option: --double" info test.fastg --double
+expect_error "Invalid option: --tsv" info test.fastg --tsv --tsv
+check 0 "*" "" info --version
+check 0 "*" "" info --help
+cp stdout info-help
+check 0 "*" "" info --helpall
+help_text=$(normalise stdout)
+if cmp -s info-help stdout && [[ $help_text == *"--tsv"* && $help_text == *"Bandage reduce"* &&
+                               $help_text != *"--scope"* && $help_text != *"--nodewidth"* ]]; then
+    result pass "info help describes whole-graph options"
+else
+    result fail "info help should list --tsv and explain how to get subgraph statistics"
+fi
+
 # Check tab separators and column order as well as values. Reload a reduced graph.
 check_preserves_files 0 $'test.fastg\t44\t59\t77\t77\t214441\t211053\t0\t0%\t1\t214441\t0\t35628\t78\t128\t356\t2139\t52213\t42.1417\t218160' "" info test.fastg --tsv
 check_preserves_files 0 "" "" reduce test.fastg "reduced graph" --scope aroundnodes --nodes 1 --distance 0

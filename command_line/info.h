@@ -24,8 +24,6 @@
 
 
 int bandageInfo(QStringList arguments);
-void printInfoUsage(QTextStream * out, bool all);
-QString checkForInvalidInfoOptions(QStringList arguments);
-void parseInfoOptions(QStringList arguments, bool * tsv);
+void printInfoUsage(QTextStream * out);
 
 #endif // INFO_H

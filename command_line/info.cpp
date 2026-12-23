@@ -28,21 +28,15 @@ int bandageInfo(QStringList arguments)
     QTextStream out(stdout);
     QTextStream err(stderr);
 
-    if (checkForHelp(arguments))
+    if (checkForHelp(arguments) || checkForHelpAll(arguments))
     {
-        printInfoUsage(&out, false);
-        return 0;
-    }
-
-    if (checkForHelpAll(arguments))
-    {
-        printInfoUsage(&out, true);
+        printInfoUsage(&out);
         return 0;
     }
 
     if (arguments.size() < 1)
     {
-        printInfoUsage(&err, false);
+        printInfoUsage(&err);
         return 1;
     }
 
@@ -55,15 +49,13 @@ int bandageInfo(QStringList arguments)
         return 1;
     }
 
-    QString error = checkForInvalidInfoOptions(arguments);
+    const bool tsv = arguments.removeOne("--tsv");
+    QString error = checkForExcessArguments(arguments);
     if (error.length() > 0)
     {
         outputText("Bandage error: " + error, &err);
         return 1;
     }
-
-    bool tsv;
-    parseInfoOptions(arguments, &tsv);
 
     if (!g_assemblyGraph->loadGraphFromFile(graphFilename, &error))
     {
@@ -148,15 +140,16 @@ int bandageInfo(QStringList arguments)
 
 
 
-void printInfoUsage(QTextStream * out, bool all)
+void printInfoUsage(QTextStream * out)
 {
     QStringList text;
 
-    text << "Bandage info takes a graph file as input and outputs (to stdout) the following statistics about the graph:";
+    text << "Bandage info reports statistics for the entire graph. For a subgraph, first save it with Bandage reduce, then run Bandage info on the saved file.";
+    text << "";
     text << "* Node count: The number of nodes in the graph. Only positive nodes are counted (i.e. each complementary pair counts as one).";
     text << "* Edge count: The number of edges in the graph. Only one edge in each complementary pair is counted.";
     text << "* Smallest edge overlap: The smallest overlap size (in bp) for the edges in the graph.";
-    text << "* Largest edge overlap: The smallest overlap size (in bp) for the edges in the graph. For most graphs this will be the same as the smallest edge overlap (i.e. all edges have the same overlap).";
+    text << "* Largest edge overlap: The largest overlap size (in bp) for the edges in the graph. For most graphs this will be the same as the smallest edge overlap (i.e. all edges have the same overlap).";
     text << "* Total length: The total number of base pairs in the graph.";
     text << "* Total length no overlaps: The total number of base pairs in the graph, subtracting bases that are duplicated in edge overlaps.";
     text << "* Dead ends: The number of instances where an end of a node does not connect to any other nodes.";
@@ -179,32 +172,10 @@ void printInfoUsage(QTextStream * out, bool all)
     text << "<graph>             A graph file of any type supported by Bandage";
     text << "";
     text << "Options:  --tsv               Output the information in a single tab-delimited line starting with the graph file";
+    text << "--help, --helpall   View this help message";
+    text << "--version           View Bandage version number";
     text << "";
-
-    getCommonHelp(&text);
-    if (all)
-        getSettingsUsage(&text);
     getOnlineHelpMessage(&text);
 
     outputText(text, out);
-}
-
-
-
-QString checkForInvalidInfoOptions(QStringList arguments)
-{
-    checkOptionWithoutValue("--tsv", &arguments);
-
-    QString error = checkForInvalidOrExcessSettings(&arguments);
-    if (error.length() > 0) return error;
-
-    return checkForInvalidOrExcessSettings(&arguments);
-}
-
-
-
-void parseInfoOptions(QStringList arguments, bool * tsv)
-{
-    int tsvIndex = arguments.indexOf("--tsv");
-    *tsv = (tsvIndex > -1);
 }
