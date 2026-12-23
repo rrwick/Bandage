@@ -74,15 +74,23 @@ done
 # defined by the object itself. A plugin can need a newer ABI than Bandage.
 {
     echo "Experimental Linux packaging check. Revision $revision"
-    echo "Runner ${ImageOS:-local} ${ImageVersion:-} ($(uname -m))"
-    echo "Qt $version"
-    c++ --version | head -n1
+    echo "Host runner ${ImageOS:-local} ${ImageVersion:-} ($(uname -m))"
+    if [[ -n ${BUILD_IMAGE:-} ]]; then echo "Build container $BUILD_IMAGE"; fi
+    grep '^PRETTY_NAME=' /etc/os-release
+    echo "Qt $version at $prefix"
+    echo "qmake $(command -v "$qmake") ($("$qmake" -query QMAKE_XSPEC))"
+    "${CXX:-c++}" --version | sed -n '1p'
+    patchelf --version
     getconf GNU_LIBC_VERSION
+    echo "Object GLIBC GLIBCXX CXXABI"
     for file in "${objects[@]}"; do
         printf '%s ' "${file#"$root"/}"
         readelf --version-info "$file" |
-            sed -n '/Version needs section/,$s/.*Name: \(\(GLIBC\|GLIBCXX\|CXXABI\)_[0-9.]*\).*/\1/p' |
-            sort -Vu | awk -F_ '{v[$1]=$0} END {print v["GLIBC"],v["GLIBCXX"],v["CXXABI"]}'
+            sed -n '/Version needs section/,$s/.*Name: \(\(GLIBC\|GLIBCXX\|CXXABI\)_[0-9][0-9.]*\).*/\1/p' |
+            sort -Vu | awk -F_ '
+                BEGIN {v["GLIBC"]=v["GLIBCXX"]=v["CXXABI"]="-"}
+                {v[$1]=$0}
+                END {print v["GLIBC"],v["GLIBCXX"],v["CXXABI"]}'
     done
 } | tee "$root/build-info.txt" "$out/build-info.txt"
 

@@ -85,16 +85,22 @@ The full CLI suite runs after the isolated checks, with BLAST+ on PATH.
 ## Linux packaging check
 
 Run **Linux packaging check** manually in GitHub Actions, or use
-`gh workflow run linux-packaging-check.yml` from a checkout. It builds one
-experimental x86-64 archive on Ubuntu 24.04 with Qt 6.12.1. Each matrix job
-verifies the same archive's SHA-256 and tests its launcher from a read-only
-directory containing a space. No release is created.
+`gh workflow run linux-packaging-check.yml` from a checkout. The Ubuntu 24.04
+runner downloads Qt 6.12.1. An Ubuntu 22.04 container mounts the kit read-only
+and builds and packages one experimental x86-64 archive. No release is created.
 
-Download the artifacts within three days with `gh run download RUN_ID`.
-`experimental-linux-x86_64` contains the tarball, checksum and build details
-including the highest glibc and C++ symbol versions required by each file.
-Each `packaging-check-*` artifact contains the container log and two sets
-of diagnostics and sample images.
+Ubuntu 22.04 and 24.04, Debian 12 and 13 slim and Fedora 44 each get a fresh
+job without the Qt kit. Each job verifies the same tarball's SHA-256 and
+mounts the extracted bundle read-only at `/opt/Bandage test` in its container.
+
+Download the artifacts within three days with `gh run download RUN_ID` in a
+fresh directory. In `experimental-linux-x86_64/`, run `shasum -a 256 -c SHA256SUMS`
+on the Mac. Check `build-info.txt` for the revision, runner, container digest,
+tool versions and highest required GLIBC, GLIBCXX and CXXABI versions per
+binary. A dash means no numeric requirement for that family.
+
+Compare each `packaging-check-*/SHA256SUMS` with the original and review
+`check.log` and the saved files, including on failed jobs.
 
 - `clean/` records the stock container before any installs. Failures here
   are diagnostic. Look for missing libraries in `dependencies.log`.
@@ -102,8 +108,9 @@ of diagnostics and sample images.
   Sans, before installing test tools. Check `labels-jpg.err` for the paths
   of the loaded plugins. Compare the plain and labelled PNG, JPEG and SVG
   exports for missing glyphs, rectangles and clipping.
-- The final stage adds ImageMagick and BLAST+ and runs the headless suite.
-  Both this stage and the runtime checks must pass. The bundle has no fonts.
+- `headless/` contains the suite's working files after adding ImageMagick
+  and BLAST+. Both this stage and the runtime checks must pass. The bundle
+  has no fonts.
 
 To repeat one check on a Linux Docker host, use the directory containing the
 downloaded `SHA256SUMS` and tarball, and a new results directory. For example

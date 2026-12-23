@@ -16,8 +16,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-(cd "$archive" && sha256sum -c SHA256SUMS)
-tar -xzf "$archive"/Bandage-linux-x86_64-experimental-*.tar.gz -C "$work"
+# Verify exactly the file we unpack and keep its digest with each result.
+cd "$archive"
+tarballs=(Bandage-linux-x86_64-experimental-*.tar.gz)
+if [[ ${#tarballs[@]} != 1 || ! -f ${tarballs[0]} ]]; then
+    echo "Expected one experimental Bandage archive in $archive" >&2
+    exit 1
+fi
+sha256sum "${tarballs[0]}" | diff -u SHA256SUMS -
+cp SHA256SUMS "$results/"
+cat SHA256SUMS
+tar -xzf "${tarballs[0]}" -C "$work"
 bundle="$work/Bandage-linux-x86_64"
 cp "$bundle/build-info.txt" "$results/"
 # Mount only the unpacked bundle and fixtures. Exercise relocation and spaces.
@@ -47,7 +56,7 @@ else
     docker exec "$container" apt-get update
     install=(docker exec "$container" apt-get install -y --no-install-recommends)
     glib=libglib2.0-0t64
-    if [[ $image == debian:12-* ]]; then glib=libglib2.0-0; fi
+    if [[ $image == ubuntu:22.04 || $image == debian:12-* ]]; then glib=libglib2.0-0; fi
     "${install[@]}" libgl1 libegl1 libopengl0 libfontconfig1 libfreetype6 \
         fonts-dejavu-core libdbus-1-3 "$glib" libx11-xcb1 libxext6 libxrender1 libsm6 \
         libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
@@ -74,7 +83,8 @@ else
 fi
 "${run[@]}" "$container" blastn -version
 suite=passed
-"${run[@]}" "$container" bash /tests/bandage_headless_tests.sh "$root/Bandage" || suite=failed
+"${run[@]}" -e BANDAGE_TEST_ARTIFACTS=/results "$container" \
+    bash /tests/bandage_headless_tests.sh "$root/Bandage" || suite=failed
 echo '::endgroup::'
 printf '%s\n' "### $image" "- Stock image — $clean" "- Runtime dependencies — $runtime" \
     "- Headless tests — $suite" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

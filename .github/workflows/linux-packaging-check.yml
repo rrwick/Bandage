@@ -10,28 +10,48 @@ jobs:
   package:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      BUILD_IMAGE: ubuntu:22.04
+      QT_VERSION: '6.12.1'
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgl1-mesa-dev patchelf
-
       - uses: jurplel/install-qt-action@v4
         with:
-          version: '6.12.1'
+          version: ${{ env.QT_VERSION }}
           arch: linux_gcc_64
+          install-deps: false
 
-      - name: Build and package Bandage
+      - name: Build and package Bandage inside Ubuntu 22.04
         run: |
+          # Keep the kit at the absolute path configured by the installer.
+          # Only the archive and its metadata need to leave the container.
+          mkdir dist
+          docker pull "$BUILD_IMAGE"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BUILD_IMAGE")
+          docker run --rm -i -w /build \
+            -v "$PWD:/src:ro" -v "$QT_ROOT_DIR:$QT_ROOT_DIR:ro" -v "$PWD/dist:/dist" \
+            -e GITHUB_SHA -e ImageOS -e ImageVersion -e QT_ROOT_DIR -e QT_VERSION \
+            -e BUILD_IMAGE="$BUILD_IMAGE ($digest)" -e DEBIAN_FRONTEND=noninteractive \
+            "$BUILD_IMAGE" bash -euo pipefail <<'BUILD'
           test "$(uname -m)" = x86_64
-          qmake -v
-          mkdir build
-          (cd build && qmake ../Bandage.pro CONFIG+=release && make -j3)
-          bash build_scripts/package_linux.sh build/Bandage dist
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential patchelf libgl1-mesa-dev \
+            libglib2.0-0 libdbus-1-3 libfontconfig1 libxkbcommon0
+
+          export QMAKE="$QT_ROOT_DIR/bin/qmake" CXX=/usr/bin/g++
+          export LD_LIBRARY_PATH="$QT_ROOT_DIR/lib"
+          "$CXX" --version
+          getconf GNU_LIBC_VERSION
+          "$QMAKE" -v
+          test "$("$QMAKE" -query QT_VERSION)" = "$QT_VERSION"
+          test "$("$QMAKE" -query QT_INSTALL_PREFIX)" = "$QT_ROOT_DIR"
+          "$QMAKE" /src/Bandage.pro CONFIG+=release "QMAKE_CXX=$CXX" "QMAKE_LINK=$CXX"
+          make -j3
+          bash /src/build_scripts/package_linux.sh /build/Bandage /dist
+          BUILD
 
       - uses: actions/upload-artifact@v7
         with:
@@ -49,6 +69,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: ubuntu-22.04
+            image: ubuntu:22.04
           - name: ubuntu-24.04
             image: ubuntu:24.04
           - name: debian-13

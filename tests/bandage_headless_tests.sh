@@ -3,9 +3,15 @@
 set -eu
 bandage=$(realpath "${1:?Usage: bash tests/bandage_headless_tests.sh /path/to/Bandage}")
 fixtures=$(cd "$(dirname "$0")" && pwd)
-work=$(mktemp -d)
-work=$(cd "$work" && pwd)
-trap 'cd / && rm -rf "$work"' EXIT
+# Keep the suite's exports and diagnostics for packaging runs, even on failure.
+if [[ -n ${BANDAGE_TEST_ARTIFACTS:-} ]]; then
+    work=$BANDAGE_TEST_ARTIFACTS/headless
+    mkdir -m 700 "$work"
+else
+    work=$(mktemp -d)
+    work=$(cd "$work" && pwd)
+    trap 'cd / && rm -rf "$work"' EXIT
+fi
 trap 'echo "Headless check failed on line $LINENO" >&2' ERR
 cd "$work"
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_SESSION_TYPE QT_QPA_PLATFORM
