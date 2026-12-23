@@ -31,9 +31,19 @@ jobs:
 
       - name: Run Qt tests with the development kit
         shell: bash
+        env:
+          BANDAGE_TEST_ARTIFACTS: build/nodeNameRendering
         run: |
           QT_QPA_PLATFORM=offscreen QT_QPA_FONTDIR="$WINDIR/Fonts" QT_FORCE_STDERR_LOGGING=1 \
             build/BandageTests/release/BandageTests.exe
+
+      - name: Keep mismatched node name screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nodeNameRendering-windows
+          path: build/nodeNameRendering/
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v7
         with:

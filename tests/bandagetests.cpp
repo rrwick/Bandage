@@ -21,6 +21,7 @@
 #include <cmath>
 #include <QBuffer>
 #include <QCheckBox>
+#include <QColorSpace>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -2474,6 +2475,52 @@ void BandageTests::nodeNameLabels()
     QCOMPARE(reverseItem.getNodeText(false), QStringList{name + "-"});
 }
 
+// Keep the exact frames that failed the comparison. Grabbing again could
+// lose a transient difference, and a one-level colour change is hard to see.
+static void saveNodeNameMismatch(const QImage &before, const QImage &after)
+{
+    qInfo() << "Before rename" << before << before.colorSpace();
+    qInfo() << "After rename" << after << after.colorSpace();
+    const QString path = qEnvironmentVariable("BANDAGE_TEST_ARTIFACTS");
+    if (path.isEmpty())
+        return;
+    QDir dir(path);
+    if (!dir.mkpath("."))
+    {
+        qWarning() << "Cannot create" << dir.absolutePath();
+        return;
+    }
+    auto save = [&](const QImage &image, const QString &name) {
+        if (!image.save(dir.filePath(name)))
+            qWarning() << "Cannot save" << dir.filePath(name);
+    };
+    save(before, "before.png");
+    save(after, "after.png");
+    if (before.size() != after.size())
+        return;
+
+    QImage diff = before.convertToFormat(QImage::Format_RGB32);
+    QByteArray pixels("x\ty\tbefore_argb\tafter_argb\n");
+    int changed = 0;
+    for (int y = 0; y < before.height(); ++y)
+        for (int x = 0; x < before.width(); ++x)
+        {
+            const QColor a = before.pixelColor(x, y);
+            const QColor b = after.pixelColor(x, y);
+            if (a == b)
+                continue;
+            ++changed;
+            diff.setPixelColor(x, y, Qt::magenta);
+            pixels += QByteArray::number(x) + '\t' + QByteArray::number(y) + '\t'
+                    + a.name(QColor::HexArgb).toLatin1() + '\t' + b.name(QColor::HexArgb).toLatin1() + '\n';
+        }
+    qInfo() << changed << "changed pixels marked in magenta in" << dir.absolutePath();
+    save(diff, "diff.png");
+    QFile file(dir.filePath("pixels.tsv"));
+    if (!file.open(QIODevice::WriteOnly) || file.write(pixels) != pixels.size() || !file.flush())
+        qWarning() << "Cannot save" << file.fileName() << file.errorString();
+}
+
 void BandageTests::nodeNameRendering()
 {
     createGlobals();
@@ -2509,7 +2556,10 @@ void BandageTests::nodeNameRendering()
     const QImage viewExport = render(false);
     const QImage sceneExport = render(true);
     node.setName(prefix + QString(100, 'i') + "+");
-    QCOMPARE(viewport->grab().toImage(), screen);
+    const QImage renamed = viewport->grab().toImage();
+    if (renamed != screen || !qFuzzyCompare(renamed.devicePixelRatio(), screen.devicePixelRatio()))
+        saveNodeNameMismatch(screen, renamed);
+    QCOMPARE(renamed, screen);
     QVERIFY(render(false) != viewExport);
     QVERIFY(render(true) != sceneExport);
     g_settings->displayNodeNames = false;

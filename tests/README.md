@@ -45,6 +45,14 @@ case. Keep the source fixtures in place. Both suites use temporary directories
 for generated files. The CLI script exits 1 for failed checks and 2 for a
 missing executable or ImageMagick.
 
+If the viewport comparison in `nodeNameRendering` fails, download the
+job's `nodeNameRendering-*` artifact. It contains the captures before and
+after renaming the node. For equal-sized captures, `diff.png` highlights
+changed pixels in magenta and `pixels.tsv` lists their zero-based coordinates
+from the top left and both colours as `#AARRGGBB`. The test log includes
+image metadata. To capture a local failure, set `BANDAGE_TEST_ARTIFACTS`
+to a fresh directory under `build/` when running BandageTests.
+
 To check CSV and TSV import, pass `splitCsv`, `loadCsvData`, `loadCsvDataTrinity`,
 `loadCsvLabelsAndColours`, `csvColourCategories` and `csvImportFailure` to the
 Qt test executable.

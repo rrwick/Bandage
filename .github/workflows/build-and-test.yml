@@ -87,6 +87,7 @@ jobs:
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
+          BANDAGE_TEST_ARTIFACTS: build/nodeNameRendering
         run: |
           blastn -version
           case "$RUNNER_OS" in
@@ -108,6 +109,14 @@ jobs:
           }
           bash tests/bandage_command_line_tests.sh "$app" || failed=1
           exit "$failed"
+
+      - name: Keep mismatched node name screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nodeNameRendering-${{ matrix.os }}-qt-${{ matrix.qt }}
+          path: build/nodeNameRendering/
+          if-no-files-found: ignore
 
       - name: Check automatic headless startup and label rendering
         if: runner.os == 'Linux'
