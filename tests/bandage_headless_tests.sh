@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Linux only. Exercise the installed plugins and Bandage's own platform choice.
 set -eu
-bandage=$(realpath "${1:?Usage: bash tests/bandage_headless_tests.sh /path/to/Bandage}")
+bandage=$(realpath "${1:?Usage: bash tests/bandage_headless_tests.sh /path/to/Bandage [/path/to/probe ...]}")
+shift
 fixtures=$(cd "$(dirname "$0")" && pwd)
 # Keep the suite's exports and diagnostics for packaging runs, even on failure.
 if [[ -n ${BANDAGE_TEST_ARTIFACTS:-} ]]; then
@@ -68,16 +69,21 @@ if command -v magick >/dev/null; then convert=magick; fi
 
 # On this light, straight node only the letters have enclosed light regions.
 # Flood the exterior black. Missing text and solid rectangles both leave zero.
-has_glyphs() {
-    "$convert" "$1" -colorspace Gray -threshold 50% -fill black \
-        -draw 'color 0,0 floodfill' -alpha off -format '%[fx:mean*w*h>50]' info:
+check_glyphs() {
+    local actual
+    actual=$("$convert" "$1" -colorspace Gray -threshold 50% -fill black \
+        -draw 'color 0,0 floodfill' -alpha off -format '%[fx:mean*w*h>50]' info:)
+    if [[ $actual != "$2" ]]; then
+        echo "Glyph check failed for $1 (expected $2, got $actual)" >&2
+        exit 1
+    fi
 }
 run image node.gfa plain.png "${style[@]}"
-[[ $(has_glyphs plain.png) == 0 ]]
+check_glyphs plain.png 0
 run image node.gfa names.png "${style[@]}" --names
-[[ $(has_glyphs names.png) == 1 ]]
+check_glyphs names.png 1
 run image node.gfa labels.jpg "${style[@]}" --lengths --depth
-[[ $(has_glyphs labels.jpg) == 1 ]]
+check_glyphs labels.jpg 1
 # Stale display variables should never send a CLI export through X11 or Wayland.
 DISPLAY=:798 WAYLAND_DISPLAY=missing run image node.gfa labels.svg "${style[@]}" --names --lengths --depth
 # The straight node and placeholder boxes have no cubic curves.
@@ -95,4 +101,13 @@ FONTCONFIG_FILE=$PWD/empty.conf expect_error 'No usable font' image node.gfa mis
 [[ ! -e missing.svg ]]
 FONTCONFIG_FILE=$PWD/empty.conf run image node.gfa unlabelled.png --width 560
 [[ -s unlabelled.png ]]
+
+# Packaging runs can now inspect images saved before installing test tools.
+for probe in "$@"; do
+    echo "Checking glyphs in $probe"
+    for ext in png jpg; do
+        check_glyphs "$probe/plain.$ext" 0
+        check_glyphs "$probe/labels.$ext" 1
+    done
+done
 echo "Headless checks passed"

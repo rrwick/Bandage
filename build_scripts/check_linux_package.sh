@@ -6,7 +6,7 @@ archive=$(realpath "${2:?Missing archive directory}")
 results=$(realpath -m "${3:?Missing results directory}")
 tests=$(cd "$(dirname "$0")/../tests" && pwd)
 mkdir -p "$results"
-mkdir "$results/clean" "$results/runtime"
+mkdir "$results"/{clean,headless-runtime,desktop-runtime,packages}
 exec > >(tee "$results/check.log") 2>&1
 work=$(mktemp -d)
 container=
@@ -37,34 +37,84 @@ container=$(docker run -d --rm -v "$bundle:$root:ro" -v "$tests:/tests:ro" \
     -v "$results:/results" -e HOME=/tmp -e DEBIAN_FRONTEND=noninteractive "$image" sleep infinity)
 run=(docker exec --user "$(id -u):$(id -g)")
 probe() {
-    "${run[@]}" -w "/results/$1" "$container" bash /tests/linux_bundle_probe.sh "$root"
+    "${run[@]}" -w "/results/$1" "$container" bash /tests/linux_bundle_probe.sh "$root" "$2"
 }
 
-echo '::group::Stock container (diagnostic)'
-clean=passed
-probe clean || clean='missing dependencies or failed checks (see clean logs)'
-echo '::endgroup::'
-
-echo '::group::Runtime libraries and fonts'
 if [[ $image == fedora:* ]]; then
     install=(docker exec "$container" dnf -y --setopt=install_weak_deps=False install)
-    "${install[@]}" libglvnd-glx libglvnd-egl libglvnd-opengl fontconfig freetype \
-        dejavu-sans-fonts dbus-libs glib2 libX11-xcb libXext libXrender libSM \
-        libxkbcommon-x11 xcb-util-cursor xcb-util-image xcb-util-keysyms \
-        xcb-util-renderutil xcb-util-wm libwayland-client libwayland-cursor libwayland-egl
+    headless=(libglvnd-glx libglvnd-egl libxkbcommon dbus-libs glib2 fontconfig dejavu-sans-fonts)
+    desktop=(libX11-xcb libxkbcommon-x11 xcb-util-cursor xcb-util-keysyms xcb-util-wm
+             libwayland-client libwayland-cursor libwayland-egl)
 else
-    docker exec "$container" apt-get update
     install=(docker exec "$container" apt-get install -y --no-install-recommends)
     glib=libglib2.0-0t64
     if [[ $image == ubuntu:22.04 || $image == debian:12-* ]]; then glib=libglib2.0-0; fi
-    "${install[@]}" libgl1 libegl1 libopengl0 libfontconfig1 libfreetype6 \
-        fonts-dejavu-core libdbus-1-3 "$glib" libx11-xcb1 libxext6 libxrender1 libsm6 \
-        libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-        libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0 \
-        libwayland-client0 libwayland-cursor0 libwayland-egl1
+    headless=(libgl1 libegl1 libxkbcommon0 libdbus-1-3 "$glib" libfontconfig1 fonts-dejavu-core)
+    desktop=(libx11-xcb1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1
+             libxcb-randr0 libxcb-shape0 libxcb-sync1 libxcb-xfixes0
+             libwayland-client0 libwayland-cursor0 libwayland-egl1)
 fi
-runtime=passed
-probe runtime || runtime=failed
+
+# Snapshot installed packages without adding any measurement tools. Count
+# new names by architecture so upgrades affect size but aren't new packages.
+inventory() {
+    if [[ $image == fedora:* ]]; then
+        docker exec "$container" rpm -qa --qf '%{NAME}:%{ARCH}\t%{VERSION}-%{RELEASE}\t%{SIZE}\n'
+    else
+        # dpkg reports Installed-Size in KiB. Store bytes as for RPM.
+        # shellcheck disable=SC2016
+        docker exec "$container" dpkg-query -W \
+            --showformat='${db:Status-Status}\t${Package}:${Architecture}\t${Version}\t${Installed-Size}\n' |
+            awk '$1 == "installed" {printf "%s\t%s\t%.0f\n", $2, $3, $4 * 1024}'
+    fi
+}
+previous=/dev/null
+previous_kib=0
+measure() {
+    local stage=$1 current="$results/packages/$1.tsv" kib
+    inventory | LC_ALL=C sort >"$current"
+    test -s "$current"
+    # /usr includes the three manually copied Fedora BLAST+ binaries and
+    # excludes repository indexes, package downloads and the mounted bundle.
+    kib=$(docker exec "$container" du -skx /usr | awk '{print $1}')
+    [[ $kib =~ ^[0-9]+$ ]] || { echo "Invalid du output: $kib" >&2; exit 1; }
+    awk -v stage="$stage" -v delta="$((kib - previous_kib))" '
+        FILENAME == ARGV[1] { old[$1] = 1; bytes -= $3; next }
+        { if (!($1 in old)) added++; bytes += $3 }
+        END { printf "| %s | %d | %.2f | %.2f |\n", stage, added, bytes/1048576, delta/1024 }
+    ' "$previous" "$current" | tee -a "$results/usage.md"
+    previous=$current
+    previous_kib=$kib
+}
+cat >"$results/usage.md" <<EOF
+### $image
+
+Stock totals, then additions since the preceding stage.
+
+| Stage | Packages | Installed size (MiB) | /usr disk usage (MiB) |
+| --- | ---: | ---: | ---: |
+EOF
+echo '::group::Stock container (diagnostic)'
+measure stock
+clean=passed
+probe clean full || clean='missing dependencies or failed checks (see clean logs)'
+echo '::endgroup::'
+
+echo '::group::Headless runtime and fonts'
+if [[ $image != fedora:* ]]; then docker exec "$container" apt-get update; fi
+echo "Headless packages: ${headless[*]}"
+"${install[@]}" "${headless[@]}"
+measure headless
+headless_result=passed
+probe headless-runtime headless || headless_result=failed
+echo '::endgroup::'
+
+echo '::group::Additional desktop libraries and full bundle audit'
+echo "Desktop additions: ${desktop[*]}"
+"${install[@]}" "${desktop[@]}"
+measure desktop
+desktop_result=passed
+probe desktop-runtime full || desktop_result=failed
 echo '::endgroup::'
 
 # Test tools may themselves install missing libraries. Keep the runtime result
@@ -81,11 +131,15 @@ if [[ $image == fedora:* ]]; then
 else
     "${install[@]}" imagemagick ncbi-blast+
 fi
+measure tools
 "${run[@]}" "$container" blastn -version
 suite=passed
 "${run[@]}" -e BANDAGE_TEST_ARTIFACTS=/results "$container" \
-    bash /tests/bandage_headless_tests.sh "$root/Bandage" || suite=failed
+    bash /tests/bandage_headless_tests.sh "$root/Bandage" \
+    /results/headless-runtime /results/desktop-runtime || suite=failed
 echo '::endgroup::'
-printf '%s\n' "### $image" "- Stock image — $clean" "- Runtime dependencies — $runtime" \
-    "- Headless tests — $suite" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-[[ $runtime == passed && $suite == passed ]]
+cat "$results/usage.md" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+printf '%s\n' "" "- Stock image — $clean" "- Headless runtime — $headless_result" \
+    "- Desktop dependencies — $desktop_result" "- Headless tests — $suite" |
+    tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+[[ $headless_result == passed && $desktop_result == passed && $suite == passed ]]

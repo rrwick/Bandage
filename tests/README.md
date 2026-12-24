@@ -104,13 +104,30 @@ Compare each `packaging-check-*/SHA256SUMS` with the original and review
 
 - `clean/` records the stock container before any installs. Failures here
   are diagnostic. Look for missing libraries in `dependencies.log`.
-- `runtime/` repeats the checks with candidate system libraries and DejaVu
-  Sans, before installing test tools. Check `labels-jpg.err` for the paths
-  of the loaded plugins. Compare the plain and labelled PNG, JPEG and SVG
-  exports for missing glyphs, rectangles and clipping.
-- `headless/` contains the suite's working files after adding ImageMagick
-  and BLAST+. Both this stage and the runtime checks must pass. The bundle
-  has no fonts.
+- `headless-runtime/` tests just the common libraries and system font.
+  Its `dependencies.log` covers Bandage, offscreen, JPEG and their indirect
+  dependencies.
+- `desktop-runtime/` repeats the tests after adding desktop libraries.
+  It checks every bundled object, including XCB and Wayland, without a
+  display server. Test GUI startup separately on a desktop.
+- `headless/` contains the full no-display suite's working files after
+  installing ImageMagick and BLAST+. The suite also checks glyphs in the
+  PNGs and JPEGs saved by both earlier runtime probes.
+
+Both runtime probes and the suite must pass. In each runtime directory,
+check `dependencies.log` for missing libraries or symbol versions and confirm
+Qt and ICU resolve inside the bundle. Check the `loaded library` lines in
+`plain-jpg.err` and `labels-jpg.err` for the extracted offscreen and JPEG
+plugins. Inspect plain and labelled PNG, JPEG and SVG for B8go, 800 bp and
+12.5x without rectangles or clipping.
+
+The job summary and `usage.md` show stock totals and each subsequent
+install's additional packages and disk use. Add the headless and desktop
+rows for the full runtime. Each `packages/*.tsv` lists installed packages
+by name and architecture, version and installed bytes. Upgrades affect the
+size difference without counting as new packages. The separate `du` column
+measures blocks under `/usr`, including Fedora's manually copied BLAST+
+executables. It excludes the mounted bundle and package caches in `/var`.
 
 To repeat one check on a Linux Docker host, use the directory containing the
 downloaded `SHA256SUMS` and tarball, and a new results directory. For example
