@@ -67,32 +67,24 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/time.h>
+#endif
 
-static void __cpuid(int CPUInfo[4], int infoType)
+#if !defined(_MSC_VER) && (defined(__i386__) || (defined(__x86_64__) && !defined(__APPLE__)))
+#include <cpuid.h>
+#endif
+
+static void getCpuInfo(int CPUInfo[4], int infoType)
 {
-	uint32_t a = CPUInfo[0];
-	uint32_t b = CPUInfo[1];
-	uint32_t c = CPUInfo[2];
-	uint32_t d = CPUInfo[3];
-
-#if defined(__i386__) || defined(__x86_64__) && !defined(__APPLE__)
-	__asm__ __volatile__ ("xchgl	%%ebx,%0\n\t"
-						"cpuid	\n\t"
-						"xchgl	%%ebx,%0\n\t"
-						: "+r" (b), "=a" (a), "=c" (c), "=d" (d)
-						: "1" (infoType), "2" (c));
+#ifdef _MSC_VER
+	__cpuid(CPUInfo, infoType);
+#elif defined(__i386__) || (defined(__x86_64__) && !defined(__APPLE__))
+	// Let the compiler preserve all of RBX. At startup glibc may hold argv there.
+	__cpuid_count(infoType, 0, CPUInfo[0], CPUInfo[1], CPUInfo[2], CPUInfo[3]);
 #else
-	// not supported on other systems!
-	a = b = c = d = 0;
-    infoType = 0;
+	(void)infoType;
+	CPUInfo[0] = CPUInfo[1] = CPUInfo[2] = CPUInfo[3] = 0;
 #endif
-
-	CPUInfo[0] = a;
-	CPUInfo[1] = b;
-	CPUInfo[2] = c;
-	CPUInfo[3] = d;
 }
-#endif
 
 
 namespace ogdf {
@@ -119,12 +111,12 @@ void System::init()
 #if !defined(OGDF_DLL) || !defined(OGDF_SYSTEM_UNIX)
 
 	int CPUInfo[4] = {-1};
-	__cpuid(CPUInfo, 0);
+	getCpuInfo(CPUInfo, 0);
 
 	unsigned int nIds = CPUInfo[0];
 	if(nIds >= 1)
 	{
-		__cpuid(CPUInfo, 1);
+		getCpuInfo(CPUInfo, 1);
 
 		int featureInfoECX = CPUInfo[2];
 		int featureInfoEDX = CPUInfo[3];
@@ -142,11 +134,11 @@ void System::init()
 		if(featureInfoECX & (1 <<  3)) s_cpuFeatures |= cpufmMONITOR;
 	}
 
-	__cpuid(CPUInfo, 0x80000000);
+	getCpuInfo(CPUInfo, 0x80000000);
 	unsigned int nExIds = CPUInfo[0];
 
 	if(nExIds >= 0x80000006) {
-		__cpuid(CPUInfo, 0x80000006);
+		getCpuInfo(CPUInfo, 0x80000006);
 		s_cacheLine = CPUInfo[2] & 0xff;
 		s_cacheSize = (CPUInfo[2] >> 16) & 0xffff;
 	}
