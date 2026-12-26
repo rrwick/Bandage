@@ -62,22 +62,8 @@ run querypaths "$fixtures/test_query_paths.gfa" "$fixtures/test_query_paths.fast
 grep -Fq $'query1\t(9501) 1+, 4+ (500)\t1000\t' paths.tsv
 
 echo "Checking raster and SVG glyphs"
-printf 'S\tB8go\t*\tLN:i:800\tKC:i:10000\n' >node.gfa
-style=(--width 560 --nodelen 75000 --colour uniform --unicolpos '#cccccc' --outline 0 --fontsize 18)
-convert=convert
-if command -v magick >/dev/null; then convert=magick; fi
-
-# On this light, straight node only the letters have enclosed light regions.
-# Flood the exterior black. Missing text and solid rectangles both leave zero.
-check_glyphs() {
-    local actual
-    actual=$("$convert" "$1" -colorspace Gray -threshold 50% -fill black \
-        -draw 'color 0,0 floodfill' -alpha off -format '%[fx:mean*w*h>50]' info:)
-    if [[ $actual != "$2" ]]; then
-        echo "Glyph check failed for $1 (expected $2, got $actual)" >&2
-        exit 1
-    fi
-}
+source "$fixtures/linux_rendering.sh"
+prepare_sample
 run image node.gfa plain.png "${style[@]}"
 check_glyphs plain.png 0
 run image node.gfa names.png "${style[@]}" --names

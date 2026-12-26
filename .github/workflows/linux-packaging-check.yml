@@ -24,15 +24,15 @@ jobs:
           arch: linux_gcc_64
           install-deps: false
 
-      - name: Build and package Bandage inside Ubuntu 22.04
+      - name: Build, package and run Qt tests inside Ubuntu 22.04
         run: |
           # Keep the kit at the absolute path configured by the installer.
-          # Only the archive and its metadata need to leave the container.
-          mkdir dist
+          mkdir dist qt-tests
           docker pull "$BUILD_IMAGE"
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$BUILD_IMAGE")
           docker run --rm -i -w /build \
-            -v "$PWD:/src:ro" -v "$QT_ROOT_DIR:$QT_ROOT_DIR:ro" -v "$PWD/dist:/dist" \
+            -v "$PWD:/src:ro" -v "$QT_ROOT_DIR:$QT_ROOT_DIR:ro" \
+            -v "$PWD/dist:/dist" -v "$PWD/qt-tests:/qt-tests" \
             -e GITHUB_SHA -e ImageOS -e ImageVersion -e QT_ROOT_DIR -e QT_VERSION \
             -e BUILD_IMAGE="$BUILD_IMAGE ($digest)" -e DEBIAN_FRONTEND=noninteractive \
             "$BUILD_IMAGE" bash -euo pipefail <<'BUILD'
@@ -48,18 +48,37 @@ jobs:
           "$QMAKE" -v
           test "$("$QMAKE" -query QT_VERSION)" = "$QT_VERSION"
           test "$("$QMAKE" -query QT_INSTALL_PREFIX)" = "$QT_ROOT_DIR"
-          "$QMAKE" /src/Bandage.pro CONFIG+=release "QMAKE_CXX=$CXX" "QMAKE_LINK=$CXX"
-          make -j3
-          bash /src/build_scripts/package_linux.sh /build/Bandage /dist
+          for target in Bandage BandageTests; do
+            mkdir "/build/$target"
+            cd "/build/$target"
+            "$QMAKE" "/src/$target.pro" CONFIG+=release "QMAKE_CXX=$CXX" "QMAKE_LINK=$CXX"
+            make -j3
+          done
+          bash /src/build_scripts/package_linux.sh /build/Bandage/Bandage /dist
+
+          apt-get install -y --no-install-recommends fonts-dejavu-core ncbi-blast+
+          blastn -version
+          mkdir -m 700 /build/runtime
+          LC_ALL=C.UTF-8 XDG_RUNTIME_DIR=/build/runtime QT_QPA_PLATFORM=offscreen \
+            BANDAGE_TEST_ARTIFACTS=/qt-tests/nodeNameRendering \
+            /build/BandageTests/BandageTests 2>&1 | tee /qt-tests/qt.log
           BUILD
 
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: experimental-linux-x86_64
+          name: linux-qt-tests
+          path: qt-tests/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-x86_64
           path: dist/
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          retention-days: 14
 
   check:
     needs: package
@@ -79,6 +98,8 @@ jobs:
             image: debian:12-slim
           - name: fedora-44
             image: fedora:44
+          - name: archlinux
+            image: archlinux:base
     name: Check / ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v6
@@ -87,10 +108,10 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: experimental-linux-x86_64
+          name: linux-x86_64
           path: dist
 
-      - name: Test the unpacked archive without a display
+      - name: Check dependencies, headless rendering and desktop startup
         run: bash build_scripts/check_linux_package.sh "${{ matrix.image }}" dist results
 
       - name: Keep diagnostics and images even on failure
@@ -99,4 +120,4 @@ jobs:
         with:
           name: packaging-check-${{ matrix.name }}
           path: results/
-          retention-days: 3
+          retention-days: 14

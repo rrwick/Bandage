@@ -3,7 +3,8 @@
 # fresh working directory for each pass so missing files cannot look successful.
 set -euo pipefail
 root=$(realpath "${1:?Pass the unpacked Bandage directory}")
-scope=${2:-full}
+scope=${2:?Pass headless or full}
+version=${3:?Pass the archive version}
 app=$root/Bandage
 unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET XDG_SESSION_TYPE QT_QPA_PLATFORM
 unset QT_PLUGIN_PATH QT_QPA_PLATFORM_PLUGIN_PATH LD_LIBRARY_PATH
@@ -41,45 +42,25 @@ if grep -E 'lib(Qt6|icu).* =>' dependencies.log | grep -Fv "=> $root/" | sort -u
     failed=1
 fi
 
-# Keep going after each failure. A stock container may lack even libGL.
-check() {
-    local name=$1 expected=$2 status=0
-    shift 2
-    timeout 30 "$app" "$@" >"$name.out" 2>"$name.err" || status=$?
-    echo "$name: exit $status (expected $expected)"
-    if [[ $status != "$expected" ]]; then
-        head -n 8 "$name.err"
-        failed=1
-    fi
-}
-printf 'S\tB8go\t*\tLN:i:800\tKC:i:10000\n' >node.gfa
+source "$(dirname "$0")/linux_rendering.sh"
+prepare_sample
 check version 0 --version
 check help 0 --help
 check info 0 info node.gfa --tsv
-grep -q '^Version: ' version.out || failed=1
+if [[ $(cat version.out) != "Version: $version" ]]; then
+    echo "Expected archive version $version, got $(cat version.out)"
+    failed=1
+fi
 grep -q 'Usage:' help.out || failed=1
 grep -Fq $'node.gfa\t1\t0\t0\t0\t800\t' info.out || failed=1
 
-# Qt also lists plugins it discovers but never loads. Require the load itself.
-check_load() {
-    if ! grep -F "\"$root/plugins/$2\" loaded library" "$1.err"; then
-        echo "Did not see the packaged $2 load in $1"
-        failed=1
-    fi
-}
-style=(--width 560 --nodelen 75000 --colour uniform --unicolpos '#cccccc' --outline 0 --fontsize 18)
-for ext in png jpg svg; do
-    QT_DEBUG_PLUGINS=1 check "plain-$ext" 0 image node.gfa "plain.$ext" "${style[@]}"
-    QT_DEBUG_PLUGINS=1 check "labels-$ext" 0 image node.gfa "labels.$ext" "${style[@]}" --names --lengths --depth
-    if [[ ! -s plain.$ext || ! -s labels.$ext ]]; then failed=1; fi
-    check_load "plain-$ext" platforms/libqoffscreen.so
-    check_load "labels-$ext" platforms/libqoffscreen.so
-done
-check_load plain-jpg imageformats/libqjpeg.so
-check_load labels-jpg imageformats/libqjpeg.so
-if ! grep -Eq '<path .*d="[^"]*C' labels.svg; then
-    echo "No glyph curves in labels.svg"
-    failed=1
+render_samples offscreen
+
+# The headless suite also uses minimal to exercise missing font handling.
+# Keep this out of the reduced, three-object dependency check.
+if [[ $scope == full ]]; then
+    QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=minimal check minimal 0 --help
+    check_load minimal platforms/libqminimal.so
 fi
 
 # A runtime package may bring in fonts transitively. Hide all font directories

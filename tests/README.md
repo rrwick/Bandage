@@ -84,20 +84,24 @@ The full CLI suite runs after the isolated checks, with BLAST+ on PATH.
 
 ## Linux packaging check
 
-Run **Linux packaging check** manually in GitHub Actions, or use
-`gh workflow run linux-packaging-check.yml` from a checkout. The Ubuntu 24.04
-runner downloads Qt 6.12.1. An Ubuntu 22.04 container mounts the kit read-only
-and builds and packages one experimental x86-64 archive. No release is created.
+Run [Linux packaging check](../.github/workflows/linux-packaging-check.yml)
+manually in GitHub Actions. Wait for **all seven jobs** to pass. The Ubuntu
+24.04 runner downloads Qt 6.12.1. An Ubuntu 22.04 container mounts the kit
+read-only, builds both targets, packages Bandage and runs BandageTests
+offscreen with BLAST+. Check `linux-qt-tests/qt.log` and any
+`nodeNameRendering/` captures. There is no automatic publication.
 
-Ubuntu 22.04 and 24.04, Debian 12 and 13 slim and Fedora 44 each get a fresh
-job without the Qt kit. Each job verifies the same tarball's SHA-256 and
-mounts the extracted bundle read-only at `/opt/Bandage test` in its container.
+Ubuntu 22.04 and 24.04, Debian 12 and 13 slim, Fedora 44 and Arch Linux
+each get a fresh job without the Qt kit. Each job checks the same archive's
+SHA-256 and embedded build details, mounts the extraction read-only at
+`/opt/Bandage test` and checks the launcher's version against the filename.
 
-Download the artifacts within three days with `gh run download RUN_ID` in a
-fresh directory. In `experimental-linux-x86_64/`, run `shasum -a 256 -c SHA256SUMS`
-on the Mac. Check `build-info.txt` for the revision, runner, container digest,
-tool versions and highest required GLIBC, GLIBCXX and CXXABI versions per
-binary. A dash means no numeric requirement for that family.
+Download the artifacts within 14 days with `gh run download RUN_ID` in a
+fresh directory. In `linux-x86_64/`, run `shasum -a 256 -c SHA256SUMS`
+on the Mac. Keep `Bandage-linux-x86_64-vX.Y.Z.tar.gz` intact. Its version
+comes from `Bandage.pro`. Check `build-info.txt` for the revision, runner,
+container digest, tool versions and highest required GLIBC, GLIBCXX and
+CXXABI versions per binary. A dash means no numeric requirement for that family.
 
 Compare each `packaging-check-*/SHA256SUMS` with the original and review
 `check.log` and the saved files, including on failed jobs.
@@ -109,29 +113,46 @@ Compare each `packaging-check-*/SHA256SUMS` with the original and review
   dependencies.
 - `desktop-runtime/` repeats the tests after adding desktop libraries.
   It checks every bundled object, including XCB and Wayland, without a
-  display server. Test GUI startup separately on a desktop.
+  display server. Check `minimal.err` for the bundled minimal plugin load
+  during an explicit `--help` test.
 - `headless/` contains the full no-display suite's working files after
   installing ImageMagick and BLAST+. The suite also checks glyphs in the
   PNGs and JPEGs saved by both earlier runtime probes.
+- `xcb/` records two launches under Xvfb and Openbox, with default platform
+  selection. Check `startup.err` and `graph.err` for the bundled
+  `platforms/libqxcb.so` load. The tests look for `Bandage` and then
+  `Bandage - node.gfa` from `load node.gfa --draw --names` in separate
+  sessions. Both must exit normally after a window close request.
+- On Ubuntu 24.04, `cli.log` records the full CLI suite under Xvfb. Some
+  invalid arguments initialise the GUI. `wayland/` repeats the GUI checks
+  under headless Sway with Xwayland disabled. Check the native window in
+  `graph.json` and the bundled `platforms/libqwayland.so` load in `graph.err`.
 
-Both runtime probes and the suite must pass. In each runtime directory,
+Every stage after the stock probe must pass. In each runtime directory,
 check `dependencies.log` for missing libraries or symbol versions and confirm
 Qt and ICU resolve inside the bundle. Check the `loaded library` lines in
 `plain-jpg.err` and `labels-jpg.err` for the extracted offscreen and JPEG
 plugins. Inspect plain and labelled PNG, JPEG and SVG for B8go, 800 bp and
-12.5x without rectangles or clipping.
+12.5x without rectangles or clipping. Compare with the same files in
+`xcb/` and `wayland/`. Only these reference exports set `QT_QPA_PLATFORM`
+to the desktop backend. The checker reports byte differences in `check.log`
+and requires valid glyphs on each backend. Review `graph.png` where available
+and check drawing and desktop integration by hand on actual displays.
 
 The job summary and `usage.md` show stock totals and each subsequent
 install's additional packages and disk use. Add the headless and desktop
 rows for the full runtime. Each `packages/*.tsv` lists installed packages
 by name and architecture, version and installed bytes. Upgrades affect the
 size difference without counting as new packages. The separate `du` column
-measures blocks under `/usr`, including Fedora's manually copied BLAST+
-executables. It excludes the mounted bundle and package caches in `/var`.
+measures blocks under `/usr`, including the manually copied BLAST+
+executables on Fedora and Arch. Arch's headless step includes a system
+upgrade. Measurements finish before installing GUI test tools and exclude
+the mounted bundle and package caches in `/var`.
 
-To repeat one check on a Linux Docker host, use the directory containing the
-downloaded `SHA256SUMS` and tarball, and a new results directory. For example
+To repeat a check on a Linux Docker host, run as a non-root user with
+Docker access. Pass the downloaded directory containing the tarball,
+`SHA256SUMS` and `build-info.txt`, and a new results directory.
 
 ```bash
-bash build_scripts/check_linux_package.sh debian:13-slim experimental-linux-x86_64 results
+bash build_scripts/check_linux_package.sh ubuntu:24.04 linux-x86_64 results
 ```

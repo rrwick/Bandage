@@ -9,10 +9,15 @@ qmake=${QMAKE:-qmake}
 qtlib=$("$qmake" -query QT_INSTALL_LIBS)
 plugins=$("$qmake" -query QT_INSTALL_PLUGINS)
 prefix=$("$qmake" -query QT_INSTALL_PREFIX)
-version=$("$qmake" -query QT_VERSION)
+qt_version=$("$qmake" -query QT_VERSION)
+version=$(awk '$1 == "VERSION" && $2 == "=" {print $3}' "$repo/Bandage.pro")
+if [[ ! $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Expected a single x.y.z VERSION in Bandage.pro" >&2
+    exit 1
+fi
 revision=${GITHUB_SHA:-$(git -C "$repo" rev-parse HEAD)}
 name=Bandage-linux-$(uname -m)
-archive=$name-experimental-${revision:0:12}.tar.gz
+archive=$name-v$version.tar.gz
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 root=$work/$name
@@ -20,7 +25,7 @@ mkdir -p "$root"/{bin,lib,licences} "$out"
 install -m755 "$app" "$root/bin/Bandage"
 cp "$repo/COPYING" "$root/licences/Bandage-GPL-3.0.txt"
 for module in qtbase qtsvg qtwayland; do
-    notice=$prefix/sbom/$module-$version.spdx
+    notice=$prefix/sbom/$module-$qt_version.spdx
     if [[ -f $notice ]]; then cp "$notice" "$root/licences/"; fi
 done
 
@@ -70,14 +75,21 @@ for ((i=0; i<${#objects[@]}; ++i)); do
     done
 done
 
+# Exercise the staged launcher without the build kit's library path.
+actual=$(unset LD_LIBRARY_PATH; "$root/Bandage" --version)
+if [[ $actual != "Version: $version" ]]; then
+    echo "Bandage.pro specifies $version but the package reports '$actual'" >&2
+    exit 1
+fi
+
 # Record the highest required symbol versions per object, excluding versions
 # defined by the object itself. A plugin can need a newer ABI than Bandage.
 {
-    echo "Experimental Linux packaging check. Revision $revision"
+    echo "Bandage $version. Revision $revision"
     echo "Host runner ${ImageOS:-local} ${ImageVersion:-} ($(uname -m))"
     if [[ -n ${BUILD_IMAGE:-} ]]; then echo "Build container $BUILD_IMAGE"; fi
     grep '^PRETTY_NAME=' /etc/os-release
-    echo "Qt $version at $prefix"
+    echo "Qt $qt_version at $prefix"
     echo "qmake $(command -v "$qmake") ($("$qmake" -query QMAKE_XSPEC))"
     "${CXX:-c++}" --version | sed -n '1p'
     patchelf --version
