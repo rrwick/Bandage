@@ -50,12 +50,14 @@ if [[ $image == fedora:* ]]; then
              libwayland-client libwayland-cursor libwayland-egl)
     tools=(ImageMagick diffutils libgomp 'libbz2.so.1()(64bit)')
     xvfb=(xorg-x11-server-Xvfb xorg-x11-xauth)
+    window_manager=fluxbox
 elif [[ $image == archlinux:* ]]; then
     install=(docker exec "$container" pacman -S --needed --noconfirm)
     headless=(libglvnd libx11 libxkbcommon dbus glib2 fontconfig ttf-dejavu)
     desktop=(libxkbcommon-x11 xcb-util-cursor xcb-util-keysyms xcb-util-wm wayland)
     tools=(imagemagick libjpeg-turbo diffutils libgomp bzip2)
     xvfb=(xorg-server-xvfb xorg-xauth)
+    window_manager=fluxbox
 else
     install=(docker exec "$container" apt-get install -y --no-install-recommends)
     glib=libglib2.0-0t64
@@ -66,6 +68,7 @@ else
              libwayland-client0 libwayland-cursor0 libwayland-egl1)
     tools=(imagemagick ncbi-blast+)
     xvfb=(xvfb xauth)
+    window_manager=openbox
 fi
 
 # Snapshot installed packages without adding any measurement tools. Count
@@ -164,12 +167,15 @@ echo '::endgroup::'
 # Install the display servers last so they cannot supply missing dependencies
 # or change fonts during the no-display checks.
 echo '::group::Packaged GUI under Xvfb'
-"${install[@]}" "${xvfb[@]}" openbox wmctrl
+# Openbox crashed before Bandage started on Fedora 44 and Arch.
+"${install[@]}" "${xvfb[@]}" "$window_manager" wmctrl
 "${run[@]}" "$container" mkdir -m 700 /tmp/bandage-runtime
 run+=(-e XDG_RUNTIME_DIR=/tmp/bandage-runtime)
 mkdir "$results/xcb"
 xcb=passed
-"${run[@]}" -w /results/xcb "$container" xvfb-run -a bash /tests/linux_gui_tests.sh "$root" xcb || xcb=failed
+# Fit the default 1465 x 924 window and its decorations in the screenshot.
+"${run[@]}" -w /results/xcb "$container" xvfb-run -a -s '-screen 0 1600x1050x24' \
+    bash /tests/linux_gui_tests.sh "$root" xcb "$window_manager" || xcb=failed
 echo '::endgroup::'
 
 summary=("- Stock image — $clean" "- Headless runtime — $headless_result"

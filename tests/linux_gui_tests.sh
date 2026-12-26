@@ -14,7 +14,8 @@ prepare_sample
 
 case $platform in
     xcb)
-        openbox >openbox.log 2>&1 &
+        window_manager=${3:?Pass the X11 window manager}
+        "$window_manager" >"$window_manager.log" 2>&1 &
         wm=$!
         ;;
     wayland)

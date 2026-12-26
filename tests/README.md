@@ -118,8 +118,9 @@ Compare each `packaging-check-*/SHA256SUMS` with the original and review
 - `headless/` contains the full no-display suite's working files after
   installing ImageMagick and BLAST+. The suite also checks glyphs in the
   PNGs and JPEGs saved by both earlier runtime probes.
-- `xcb/` records two launches under Xvfb and Openbox, with default platform
-  selection. Check `startup.err` and `graph.err` for the bundled
+- `xcb/` records two launches under Xvfb with default platform selection.
+  If startup fails, check `fluxbox.log` on Fedora and Arch or `openbox.log`
+  on Ubuntu and Debian. Check `startup.err` and `graph.err` for the bundled
   `platforms/libqxcb.so` load. The tests look for `Bandage` and then
   `Bandage - node.gfa` from `load node.gfa --draw --names` in separate
   sessions. Both must exit normally after a window close request.
