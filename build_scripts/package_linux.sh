@@ -23,11 +23,26 @@ trap 'rm -rf "$work"' EXIT
 root=$work/$name
 mkdir -p "$root"/{bin,lib,licences} "$out"
 install -m755 "$app" "$root/bin/Bandage"
+
+# The kit's SPDX inventories cover whole modules. They omit the ICU notice
+# and many licence texts for code compiled into Qt. On kit changes, review
+# licences/qt_notices.py and take icu4c/LICENSE from the matching ICU release.
 cp "$repo/COPYING" "$root/licences/Bandage-GPL-3.0.txt"
-for module in qtbase qtsvg qtwayland; do
-    notice=$prefix/sbom/$module-$qt_version.spdx
-    if [[ -f $notice ]]; then cp "$notice" "$root/licences/"; fi
+cp "$repo/ogdf/LICENSE.txt" "$root/licences/OGDF.txt"
+cp "$prefix"/sbom/{qtbase,qtsvg,qtwayland}-"$qt_version".spdx "$root/licences/"
+icu_version=$(awk '/^PackageName:/ {icu = ($2 == "ICU")}
+                   icu && /^PackageVersion:/ {print $2; exit}' "$root/licences/qtbase-$qt_version.spdx")
+cp "$repo/build_scripts/licences"/{NOTICE,"Qt-$qt_version-linux","ICU-$icu_version"}.txt "$root/licences/"
+for notice in "$root"/licences/*; do
+    [[ -s $notice ]] || { echo "Empty licence file: $notice" >&2; exit 1; }
 done
+cat >>"$root/licences/NOTICE.txt" <<EOF
+
+Linux packaging
+
+Bandage contributors set relative RUNPATHs on the bundled Qt $qt_version
+and ICU $icu_version binaries with patchelf on $(date -u +%F).
+EOF
 
 cat >"$root/Bandage" <<'EOF'
 #!/bin/sh

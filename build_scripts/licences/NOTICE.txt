@@ -1,0 +1,37 @@
+Bandage
+Copyright (C) Ryan Wick and contributors.
+Distributed under the GNU General Public License version 3, without warranty.
+See Bandage-GPL-3.0.txt and the individual component notices.
+
+Bandage includes a subset of OGDF modified by Bandage contributors
+from 2016 to 2026, including changes to layout and CPU detection.
+See OGDF.txt.
+
+Code credits
+
+VerticalScrollArea by Jason Dolan, credited in ui/verticalscrollarea.cpp
+https://forum.qt.io/topic/13374/solved-qscrollarea-vertical-scroll-only/8
+
+Stack Overflow answers adapted for Bandage
+
+CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0/)
+
+    GraphicsViewZoom — Pavel Strakhov (2013)
+    https://stackoverflow.com/questions/19113532
+
+    VerticalLabel — Mostafa (2013), rotation suggestion by metal
+    https://stackoverflow.com/questions/9183050
+
+    Copying table cells — Peter Tseng (2014)
+    https://stackoverflow.com/questions/3135737
+
+    Removing trailing whitespace — Frank S. Thomas (2011)
+    https://stackoverflow.com/questions/8215303
+
+CC BY-SA 2.5 (https://creativecommons.org/licenses/by-sa/2.5/)
+
+    Calculating the angle between lines — Jaanus (2010)
+    https://stackoverflow.com/questions/2663570
+
+    Merging ranges — jethro (2011)
+    https://stackoverflow.com/questions/5276686
